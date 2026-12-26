@@ -31,6 +31,8 @@ const MENUS: MenuDef[] = [
       { type: "item", command: "file.save" },
       { type: "item", command: "file.saveAs" },
       { type: "separator" },
+      { type: "item", command: "preferences.open" },
+      { type: "separator" },
       { type: "item", command: "file.quit" },
     ],
   },

@@ -20,6 +20,7 @@ import {
 import { copyNodes, editNode } from "./operations";
 import { createOperationEnv } from "../schema/places/identity";
 import { commitHistory } from "./history";
+import { DEFAULT_PREFERENCES, serializePreferences, type Preferences } from "./preferences";
 
 async function openStore(provider = createFakeFileProvider()) {
   const store = createAppStore(provider);
@@ -1654,5 +1655,153 @@ describe("Milestone 8 file lifecycle store actions", () => {
     await store.getState().resolveUnsavedPrompt("discard");
     expect(store.getState().unsavedPrompt).toBeNull();
     expect(store.getState().status?.text).toBe("Quit requested");
+  });
+});
+
+
+describe("preferences store state", () => {
+  it("defaults to 14px/system/indented before loading", () => {
+    const store = createAppStore(createFakeFileProvider());
+    expect(store.getState().preferences).toEqual(DEFAULT_PREFERENCES);
+    expect(store.getState().preferences.appearance.fontSize).toBe(14);
+    expect(store.getState().preferences.appearance.theme).toBe("system");
+    expect(store.getState().preferences.save.format).toBe("indented");
+    expect(store.getState().preferencesOpen).toBe(false);
+    expect(store.getState().preferencesError).toBeNull();
+  });
+
+  it("loads persisted preferences, preserving the reserved theme value", async () => {
+    const provider = createFakeFileProvider();
+    provider.debug.seedPreferences(
+      JSON.stringify({
+        version: 1,
+        appearance: { fontSize: 18, theme: "dark" },
+        save: { format: "linearized" },
+      }),
+    );
+    const store = createAppStore(provider);
+    await store.getState().loadPreferences();
+    const state = store.getState();
+    expect(state.preferencesLoaded).toBe(true);
+    expect(state.preferences).toEqual({
+      version: 1,
+      appearance: { fontSize: 18, theme: "dark" },
+      save: { format: "linearized" },
+    });
+    expect(state.status).toBeNull();
+  });
+
+  it("falls back to defaults with a non-blocking warning on malformed or failed reads", async () => {
+    const malformedProvider = createFakeFileProvider();
+    malformedProvider.debug.seedPreferences("{not json");
+    const malformed = createAppStore(malformedProvider);
+    await malformed.getState().loadPreferences();
+    expect(malformed.getState().preferences).toEqual(DEFAULT_PREFERENCES);
+    expect(malformed.getState().preferencesLoaded).toBe(true);
+    expect(malformed.getState().status?.text).toBe(
+      "Preferences could not be read; using defaults.",
+    );
+    expect(malformed.getState().status?.kind).toBe("warning");
+
+    const failingProvider = {
+      ...createFakeFileProvider(),
+      loadPreferences: async () => {
+        throw new Error("read failure");
+      },
+    };
+    const failing = createAppStore(failingProvider);
+    await failing.getState().loadPreferences();
+    expect(failing.getState().preferences).toEqual(DEFAULT_PREFERENCES);
+    expect(failing.getState().status?.text).toBe(
+      "Preferences could not be read; using defaults.",
+    );
+    expect(failing.getState().status?.kind).toBe("warning");
+  });
+
+  it("persists font-size and save-format changes without touching history or dirty state", async () => {
+    const provider = createFakeFileProvider();
+    const store = await openStore(provider);
+    const historyBefore = store.getState().history;
+    expect(isAppDirty(store.getState())).toBe(false);
+
+    await store.getState().setFontSize(16);
+    expect(store.getState().preferences.appearance.fontSize).toBe(16);
+    expect(JSON.parse(provider.debug.readPreferences()!) as Preferences).toMatchObject({
+      appearance: { fontSize: 16, theme: "system" },
+      save: { format: "indented" },
+    });
+
+    await store.getState().setSaveFormat("linearized");
+    expect(store.getState().preferences.save.format).toBe("linearized");
+    expect(store.getState().preferences.appearance.fontSize).toBe(16);
+    expect(store.getState().history).toBe(historyBefore);
+    expect(isAppDirty(store.getState())).toBe(false);
+    expect(store.getState().history?.past).toHaveLength(0);
+    expect(provider.debug.readPreferences()).toBe(
+      serializePreferences(store.getState().preferences),
+    );
+
+    // No-op changes do not write again.
+    const savedBefore = provider.debug.readPreferences();
+    await store.getState().setFontSize(16);
+    await store.getState().setSaveFormat("linearized");
+    expect(provider.debug.readPreferences()).toBe(savedBefore);
+  });
+
+  it("keeps applied values on persistence failure and clears the error on later success", async () => {
+    const provider = createFakeFileProvider();
+    const store = createAppStore(provider);
+    provider.debug.failNextPreferencesSave();
+    await store.getState().setFontSize(18);
+    expect(store.getState().preferences.appearance.fontSize).toBe(18);
+    expect(store.getState().preferencesError).toContain("Could not save preferences");
+    expect(store.getState().status?.kind).toBe("error");
+    expect(provider.debug.readPreferences()).toBeNull();
+
+    await store.getState().setFontSize(16);
+    expect(store.getState().preferences.appearance.fontSize).toBe(16);
+    expect(store.getState().preferencesError).toBeNull();
+    expect(store.getState().status).toBeNull();
+    expect(JSON.parse(provider.debug.readPreferences()!).appearance.fontSize).toBe(16);
+  });
+
+  it("serializes overlapping preference writes in order", async () => {
+    const provider = createFakeFileProvider();
+    const store = createAppStore(provider);
+    const first = store.getState().setFontSize(12);
+    const second = store.getState().setSaveFormat("linearized");
+    const third = store.getState().setFontSize(18);
+    await Promise.all([first, second, third]);
+    const saved = JSON.parse(provider.debug.readPreferences()!) as Preferences;
+    expect(saved.appearance.fontSize).toBe(18);
+    expect(saved.save.format).toBe("linearized");
+  });
+
+  it("preserves preferences across document open and repair transitions", async () => {
+    const provider = createFakeFileProvider();
+    provider.debug.seedPreferences(
+      JSON.stringify({
+        version: 1,
+        appearance: { fontSize: 18, theme: "system" },
+        save: { format: "linearized" },
+      }),
+    );
+    const store = createAppStore(provider);
+    await store.getState().loadPreferences();
+    await store.getState().openFile();
+    expect(store.getState().preferences.appearance.fontSize).toBe(18);
+    expect(store.getState().preferences.save.format).toBe("linearized");
+
+    const doc = cloneJson(MINIMAL_PLACES_BACKUP) as Record<string, unknown>;
+    const menu = findChild(doc, "menu________")!;
+    delete (menu.children as Record<string, unknown>[])[0].guid;
+    store.getState().loadOpenedFile(openedFile(JSON.stringify(doc), "/virtual/broken.json"));
+    expect(store.getState().repair).not.toBeNull();
+    expect(store.getState().preferences.appearance.fontSize).toBe(18);
+    expect(store.getState().preferences.save.format).toBe("linearized");
+
+    store.getState().loadOpenedFile(openedFile(MINIMAL_PLACES_BACKUP_JSON, "/virtual/good.json"));
+    expect(store.getState().preferences.appearance.fontSize).toBe(18);
+    expect(store.getState().preferences.save.format).toBe("linearized");
   });
 });

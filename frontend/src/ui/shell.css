@@ -1181,6 +1181,93 @@
   filter: brightness(1.06);
 }
 
+.modal-panel.preferences-dialog {
+  width: min(500px, calc(100vw - 40px));
+}
+
+.preferences-dialog h2 {
+  margin-bottom: 0.75rem;
+}
+
+.preferences-error {
+  margin: 0 0 0.769rem;
+  padding: 0.462rem 0.615rem;
+  border: 1px solid var(--error);
+  border-radius: 4px;
+  background: var(--error-bg);
+  color: var(--error);
+  font-size: 0.923rem;
+  overflow-wrap: anywhere;
+}
+
+.preferences-group {
+  min-width: 0;
+  margin: 0 0 0.923rem;
+  padding: 0.615rem 0.769rem 0.769rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.preferences-group:last-of-type {
+  margin-bottom: 0;
+}
+
+.preferences-group legend {
+  padding: 0 0.308rem;
+  font-size: 0.923rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.preferences-field {
+  display: flex;
+  align-items: center;
+  gap: 0.615rem;
+  margin-bottom: 0.615rem;
+}
+
+.preferences-field select {
+  min-width: 10rem;
+  padding: 0.231rem 0.385rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface-muted);
+  color: var(--text);
+}
+
+.preferences-preview {
+  margin: 0;
+  padding: 0.462rem 0.615rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.preferences-radio-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.308rem;
+}
+
+.preferences-radio {
+  display: flex;
+  align-items: center;
+  gap: 0.462rem;
+}
+
+.preferences-radio input[type="radio"] {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.preferences-hint {
+  margin: 0.615rem 0 0;
+  color: var(--text-muted);
+  font-size: 0.846rem;
+}
+
 .validation-issues {
   display: flex;
   flex-direction: column;

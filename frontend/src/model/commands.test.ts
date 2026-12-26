@@ -219,3 +219,16 @@ describe("clipboard and history command availability", () => {
     expect(MINIMAL_PLACES_BACKUP.root).toBe("placesRoot");
   });
 });
+
+describe("preferences command", () => {
+  it("is always enabled and opens/closes the preferences dialog", () => {
+    const store = createAppStore(createFakeFileProvider());
+    expect(isCommandEnabled("preferences.open", store.getState())).toBe(true);
+    expect(store.getState().preferencesOpen).toBe(false);
+    expect(dispatchCommand("preferences.open", store)).toBe(true);
+    expect(store.getState().preferencesOpen).toBe(true);
+    store.getState().closePreferences();
+    expect(store.getState().preferencesOpen).toBe(false);
+    expect(isCommandEnabled("preferences.open", store.getState())).toBe(true);
+  });
+});

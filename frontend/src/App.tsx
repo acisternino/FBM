@@ -10,6 +10,7 @@ export default function App({ provider }: { provider?: FileProvider }) {
   const [store, setStore] = useState<AppStore | null>(() =>
     provider ? createAppStore(provider) : null,
   );
+  const [ready, setReady] = useState(false);
   const startupStarted = useRef(false);
 
   useEffect(() => {
@@ -25,12 +26,25 @@ export default function App({ provider }: { provider?: FileProvider }) {
   }, [provider, store]);
 
   useEffect(() => {
-    if (!store || startupStarted.current) return;
-    startupStarted.current = true;
-    void store.getState().openStartup();
+    if (!store) return;
+    let cancelled = false;
+    void (async () => {
+      // Load preferences before rendering the shell so the configured font
+      // size is applied without a flash. Failures fall back to defaults.
+      await store.getState().loadPreferences();
+      if (cancelled) return;
+      setReady(true);
+      if (!startupStarted.current) {
+        startupStarted.current = true;
+        void store.getState().openStartup();
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [store]);
 
-  if (!store) {
+  if (!store || !ready) {
     return (
       <div className="app-shell" data-testid="app-loading">
         <div className="pane-empty">Loading…</div>

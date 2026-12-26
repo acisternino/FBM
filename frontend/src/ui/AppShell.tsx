@@ -7,6 +7,7 @@ import { onCloseRequested, setWindowTitle } from "../platform";
 import { TreeDndProvider } from "../dnd/TreeDndContext";
 import { AboutDialog } from "./AboutDialog";
 import { ContextMenu } from "./ContextMenu";
+import { PreferencesDialog } from "./PreferencesDialog";
 import { SaveConflictDialog } from "./SaveConflictDialog";
 import { UnsavedDialog } from "./UnsavedDialog";
 import { useAppStore, useAppStoreApi } from "./AppStoreContext";
@@ -18,6 +19,7 @@ import { Workspace } from "./Workspace";
 export function AppShell() {
   const store = useAppStoreApi();
   const aboutOpen = useAppStore((s) => s.aboutOpen);
+  const preferencesOpen = useAppStore((s) => s.preferencesOpen);
   const unsavedPrompt = useAppStore((s) => s.unsavedPrompt);
   const saveConflict = useAppStore((s) => s.saveConflict);
   const status = useAppStore((s) => s.status);
@@ -52,7 +54,14 @@ export function AppShell() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const state = store.getState();
-      if (state.aboutOpen) return;
+      if (
+        state.aboutOpen ||
+        state.preferencesOpen ||
+        state.unsavedPrompt ||
+        state.saveConflict
+      ) {
+        return;
+      }
       const target = event.target as HTMLElement | null;
       if (target?.closest('[role="menu"], [role="menubar"], [role="dialog"]')) return;
 
@@ -122,6 +131,7 @@ export function AppShell() {
       <StatusBar />
       {saveConflict ? <SaveConflictDialog /> : unsavedPrompt ? <UnsavedDialog /> : null}
       {aboutOpen && <AboutDialog />}
+      {preferencesOpen && <PreferencesDialog />}
     </div>
   );
 }

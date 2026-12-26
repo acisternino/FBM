@@ -10,6 +10,7 @@ export type CommandId =
   | "file.save"
   | "file.saveAs"
   | "file.quit"
+  | "preferences.open"
   | "help.about"
   | "input.commit"
   | "input.cancel"
@@ -64,6 +65,7 @@ export const SHORTCUT_SPECS: Partial<Record<CommandId, ShortcutSpec>> = {
   "file.open": { key: "O", primary: true },
   "file.save": { key: "S", primary: true },
   "file.saveAs": { key: "S", primary: true, shift: true },
+  "preferences.open": { key: ",", primary: true },
   "help.about": undefined,
   "history.undo": { key: "Z", primary: true },
   "history.redo": { key: "Z", primary: true, shift: true },
@@ -154,6 +156,7 @@ export function resolveKeyCommand(
 
   if (primary && !event.altKey) {
     if (lower === "o" && !event.shiftKey) return resolution("file.open", event, true);
+    if (key === "," && !event.shiftKey) return resolution("preferences.open", event, true);
     if (lower === "s") return resolution(event.shiftKey ? "file.saveAs" : "file.save", event, true);
     if (lower === "z") return resolution(event.shiftKey ? "history.redo" : "history.undo", event, true);
     if (lower === "y" && !event.shiftKey && !isMac) return resolution("history.redo", event, true);

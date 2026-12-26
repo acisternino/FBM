@@ -25,12 +25,14 @@ function richAppProvider() {
 
 async function openMinimalApp(user: ReturnType<typeof userEvent.setup>) {
   render(<App provider={minimalAppProvider()} />);
+  await screen.findByTestId("app-shell");
   await user.click(screen.getByTestId("toolbar-open"));
   await waitFor(() => expect(screen.getByTestId("status-message")).toHaveTextContent("Opened"));
 }
 
 async function openRichApp(user: ReturnType<typeof userEvent.setup>) {
   render(<App provider={richAppProvider()} />);
+  await screen.findByTestId("app-shell");
   await user.click(screen.getByTestId("toolbar-open"));
   await waitFor(() => expect(screen.getByTestId("status-message")).toHaveTextContent("Opened"));
 }
@@ -50,8 +52,9 @@ function selectRow(pane: "left" | "right", rowId: string, init: Record<string, u
 }
 
 describe("Milestone 3 application shell", () => {
-  it("renders the shell chrome in the empty state with synced disabled states", () => {
+  it("renders the shell chrome in the empty state with synced disabled states", async () => {
     render(<App provider={minimalAppProvider()} />);
+    await screen.findByTestId("app-shell");
     expect(screen.getByRole("menubar")).toBeInTheDocument();
     expect(screen.getByTestId("menu-trigger-file")).toHaveTextContent("File");
     expect(screen.getByTestId("menu-trigger-help")).toHaveTextContent("Help");
@@ -185,6 +188,7 @@ describe("Milestone 3 application shell", () => {
     );
     const user = userEvent.setup();
     render(<App provider={createFakeFileProvider({ sampleContent: JSON.stringify(doc) })} />);
+    await screen.findByTestId("app-shell");
     await user.click(screen.getByTestId("toolbar-open"));
     await waitFor(() => expect(screen.getByTestId("status-message")).toHaveTextContent("Opened"));
     expandLeft(user, "menu________");
@@ -349,6 +353,7 @@ describe("Milestone 3 application shell", () => {
   it("opens About from the toolbar, closes via OK/backdrop and traps focus", async () => {
     const user = userEvent.setup();
     render(<App provider={minimalAppProvider()} />);
+    await screen.findByTestId("app-shell");
     await user.click(screen.getByTestId("toolbar-about"));
     const dialog = screen.getByTestId("about-dialog");
     expect(dialog).toBeInTheDocument();
@@ -383,10 +388,11 @@ describe("Milestone 3 application shell", () => {
         }),
       };
       render(<App provider={provider} />);
-      await act(async () => {
-        await Promise.resolve();
-        await Promise.resolve();
-      });
+      for (let i = 0; i < 6 && !screen.queryByTestId("app-shell"); i += 1) {
+        await act(async () => {
+          await Promise.resolve();
+        });
+      }
       expect(screen.getByTestId("status-message")).toHaveTextContent(/Opened \/virtual\/rich\.json/);
       const badge = screen.getByTestId("validation-badge");
       expect(badge).toHaveTextContent(/warning/);
@@ -409,6 +415,7 @@ describe("Milestone 3 application shell", () => {
 
   it("lets the splitter resize via keyboard and reset by double-click", async () => {
     render(<App provider={minimalAppProvider()} />);
+    await screen.findByTestId("app-shell");
     const splitter = screen.getByTestId("splitter");
     expect(splitter).toHaveAttribute("aria-valuenow", "50");
     fireEvent.keyDown(splitter, { key: "ArrowRight" });
@@ -630,6 +637,7 @@ describe("Milestone 3 application shell", () => {
     bm.tags = "a,,b";
     const user = userEvent.setup();
     render(<App provider={createFakeFileProvider({ sampleContent: JSON.stringify(doc) })} />);
+    await screen.findByTestId("app-shell");
     await user.click(screen.getByTestId("toolbar-open"));
     await waitFor(() =>
       expect(screen.getByTestId("status-message")).toHaveTextContent(/repair mode/i),
@@ -702,6 +710,7 @@ describe("Milestone 3 application shell", () => {
     const provider = createFakeFileProvider();
     const user = userEvent.setup();
     render(<App provider={provider} />);
+    await screen.findByTestId("app-shell");
     await user.click(screen.getByTestId("toolbar-open"));
     await waitFor(() =>
       expect(screen.getByTestId("status-message")).toHaveTextContent("Opened"),
@@ -758,6 +767,7 @@ describe("Milestone 3 application shell", () => {
     const provider = createFakeFileProvider();
     const user = userEvent.setup();
     render(<App provider={provider} />);
+    await screen.findByTestId("app-shell");
     await user.click(screen.getByTestId("toolbar-open"));
     await waitFor(() =>
       expect(screen.getByTestId("status-message")).toHaveTextContent("Opened"),
@@ -844,5 +854,170 @@ describe("Milestone 3 application shell", () => {
     expect(css).toContain("--row-height:");
     expect(css).not.toMatch(/https?:\/\//);
     expect(MINIMAL_PLACES_BACKUP_JSON).toContain("root________");
+  });
+});
+
+describe("Preferences dialog", () => {
+  it("opens from the File menu with group boxes, presets, radios and focus management", async () => {
+    const user = userEvent.setup();
+    render(<App provider={minimalAppProvider()} />);
+    await screen.findByTestId("app-shell");
+    expect(screen.queryByTestId("toolbar-preferences")).not.toBeInTheDocument();
+    expect(
+      screen.getAllByRole("toolbar").flatMap((toolbar) => within(toolbar).getAllByRole("button")).length,
+    ).toBe(4);
+
+    const fileTrigger = screen.getByTestId("menu-trigger-file");
+    await user.click(fileTrigger);
+    const item = screen.getByTestId("menu-item-preferences.open");
+    expect(item).toHaveTextContent("Preferences…");
+    expect(item).toHaveTextContent("Ctrl+,");
+    expect(item).toBeEnabled();
+    // File menu order: Open, Save, Save As, Preferences, Quit.
+    const fileMenu = screen.getByTestId("menu-file");
+    const labels = within(fileMenu)
+      .getAllByRole("menuitem")
+      .map((entry) => entry.querySelector(".menu-item-label")?.textContent);
+    expect(labels).toEqual(["Open…", "Save", "Save As…", "Preferences…", "Quit"]);
+
+    await user.click(item);
+    const dialog = screen.getByTestId("preferences-dialog");
+    expect(dialog).toHaveAttribute("role", "dialog");
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(dialog).toHaveAttribute("aria-labelledby", "preferences-title");
+    expect(screen.getByRole("heading", { name: "Preferences" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Appearance" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "File saving" })).toBeInTheDocument();
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+
+    const select = screen.getByLabelText("UI font size") as HTMLSelectElement;
+    expect(document.activeElement).toBe(select);
+    expect(select).toHaveValue("14");
+    expect(Array.from(select.options).map((option) => option.textContent)).toEqual([
+      "Small (12 px)",
+      "Compact (13 px)",
+      "Default (14 px)",
+      "Large (16 px)",
+      "Extra large (18 px)",
+    ]);
+    expect(screen.getByTestId("preferences-preview")).toHaveTextContent(
+      "Preview: Bookmarks Menu · 5,190 nodes",
+    );
+
+    const indented = screen.getByTestId("preferences-save-format-indented");
+    const linearized = screen.getByTestId("preferences-save-format-linearized");
+    expect(indented).toBeChecked();
+    expect(linearized).not.toBeChecked();
+    expect(screen.getByRole("radiogroup", { name: "File saving" })).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Applies to future saves. Changing this does not rewrite or mark the current document as modified.",
+      ),
+    ).toBeInTheDocument();
+
+    // Focus trap cycles select -> checked radio -> Close -> select.
+    await user.keyboard("{Tab}");
+    expect(document.activeElement).toBe(indented);
+    await user.keyboard("{Tab}");
+    expect(document.activeElement).toBe(screen.getByTestId("preferences-close"));
+    await user.keyboard("{Tab}");
+    expect(document.activeElement).toBe(select);
+    await user.keyboard("{Shift>}{Tab}{/Shift}");
+    expect(document.activeElement).toBe(screen.getByTestId("preferences-close"));
+
+    await user.click(screen.getByTestId("preferences-close"));
+    expect(screen.queryByTestId("preferences-dialog")).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(fileTrigger);
+
+    // Escape and backdrop close, restoring focus to the opener.
+    const toolbarOpen = screen.getByTestId("toolbar-open");
+    toolbarOpen.focus();
+    await user.keyboard("{Control>},{/Control}");
+    expect(screen.getByTestId("preferences-dialog")).toBeInTheDocument();
+    expect(document.activeElement).toBe(screen.getByTestId("preferences-font-size"));
+    await user.keyboard("{Escape}");
+    expect(screen.queryByTestId("preferences-dialog")).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(toolbarOpen);
+
+    toolbarOpen.focus();
+    await user.keyboard("{Control>},{/Control}");
+    fireEvent.pointerDown(screen.getByTestId("preferences-backdrop"));
+    expect(screen.queryByTestId("preferences-dialog")).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(toolbarOpen);
+  });
+
+  it("applies changes live, persists them and suppresses global shortcuts while open", async () => {
+    const provider = createFakeFileProvider();
+    const user = userEvent.setup();
+    render(<App provider={provider} />);
+    await screen.findByTestId("app-shell");
+    await user.click(screen.getByTestId("toolbar-open"));
+    await waitFor(() => expect(screen.getByTestId("status-message")).toHaveTextContent("Opened"));
+
+    await user.keyboard("{Control>},{/Control}");
+    const dialog = screen.getByTestId("preferences-dialog");
+    const select = screen.getByTestId("preferences-font-size") as HTMLSelectElement;
+    await user.selectOptions(select, "18");
+    expect(select).toHaveValue("18");
+    await waitFor(() => {
+      expect(JSON.parse(provider.debug.readPreferences()!).appearance.fontSize).toBe(18);
+    });
+
+    await user.click(screen.getByTestId("preferences-save-format-linearized"));
+    expect(screen.getByTestId("preferences-save-format-linearized")).toBeChecked();
+    expect(screen.getByTestId("preferences-save-format-indented")).not.toBeChecked();
+    await waitFor(() => {
+      expect(JSON.parse(provider.debug.readPreferences()!).save.format).toBe("linearized");
+    });
+    expect(screen.queryByTestId("dirty-marker")).not.toBeInTheDocument();
+    expect(document.title).toBe("fbm — bookmarks-2026-12-26.json");
+
+    // Global shortcuts are blocked while the modal is open.
+    const openedBefore = provider.debug.openedPaths.length;
+    await user.keyboard("{Control>}o{/Control}");
+    expect(provider.debug.openedPaths).toHaveLength(openedBefore);
+    expect(screen.getByTestId("preferences-dialog")).toBeInTheDocument();
+    expect(dialog).toBeInTheDocument();
+    expect(screen.queryByTestId("unsaved-dialog")).not.toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByTestId("preferences-dialog")).not.toBeInTheDocument();
+  });
+
+  it("shows persistence errors inline, keeps session values and clears on later success", async () => {
+    const provider = createFakeFileProvider();
+    const user = userEvent.setup();
+    render(<App provider={provider} />);
+    await screen.findByTestId("app-shell");
+    provider.debug.failNextPreferencesSave();
+
+    await user.keyboard("{Control>},{/Control}");
+    const select = screen.getByTestId("preferences-font-size") as HTMLSelectElement;
+    await user.selectOptions(select, "16");
+    await waitFor(() =>
+      expect(screen.getByTestId("preferences-error")).toHaveTextContent(
+        /Could not save preferences/,
+      ),
+    );
+    expect(select).toHaveValue("16");
+    expect(screen.getByTestId("status-message")).toHaveTextContent(
+      /Could not save preferences/,
+    );
+
+    // Error persists across close/reopen until a successful save.
+    await user.click(screen.getByTestId("preferences-close"));
+    await user.keyboard("{Control>},{/Control}");
+    expect(screen.getByTestId("preferences-error")).toHaveTextContent(
+      /Could not save preferences/,
+    );
+    expect(screen.getByTestId("preferences-font-size")).toHaveValue("16");
+
+    await user.click(screen.getByTestId("preferences-save-format-linearized"));
+    await waitFor(() =>
+      expect(screen.queryByTestId("preferences-error")).not.toBeInTheDocument(),
+    );
+    const saved = JSON.parse(provider.debug.readPreferences()!);
+    expect(saved.appearance.fontSize).toBe(16);
+    expect(saved.save.format).toBe("linearized");
   });
 });

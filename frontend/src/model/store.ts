@@ -75,6 +75,16 @@ import type {
   SavedFile,
 } from "../platform/fileProvider";
 import { isWailsRuntime, quitApplication } from "../platform";
+import {
+  DEFAULT_PREFERENCES,
+  isFontSizePreset,
+  isSaveFormat,
+  parsePreferences,
+  serializePreferences,
+  type FontSizePreset,
+  type Preferences,
+  type SaveFormat,
+} from "./preferences";
 
 export type PaneId = "left" | "right";
 
@@ -182,6 +192,10 @@ export interface AppStoreState {
   unsavedPrompt: UnsavedPromptState | null;
   saveConflict: SaveConflictPromptState | null;
   aboutOpen: boolean;
+  preferences: Preferences;
+  preferencesOpen: boolean;
+  preferencesLoaded: boolean;
+  preferencesError: string | null;
   inspectorOpen: boolean;
   splitRatio: number;
   status: StatusMessage | null;
@@ -200,6 +214,11 @@ export interface AppStoreState {
   resolveSaveConflict(choice: "overwrite" | "reload" | "cancel"): Promise<void>;
   openAbout(): void;
   closeAbout(): void;
+  loadPreferences(): Promise<void>;
+  openPreferences(): void;
+  closePreferences(): void;
+  setFontSize(fontSize: FontSizePreset): Promise<void>;
+  setSaveFormat(format: SaveFormat): Promise<void>;
   setInspectorOpen(open: boolean): void;
   setSplitRatio(ratio: number): void;
   setPaneScrollTop(paneId: PaneId, scrollTop: number): void;
@@ -357,6 +376,34 @@ export function createAppStore(provider: FileProvider) {
 
   return createStore<AppStoreState>((set, get) => {
     const presentDoc = (): DocumentState | null => get().history?.present ?? null;
+
+    let preferenceSaveChain: Promise<void> = Promise.resolve();
+    let preferenceErrorStatusId: number | null = null;
+
+    const persistPreferences = (preferences: Preferences): Promise<void> => {
+      const raw = serializePreferences(preferences);
+      preferenceSaveChain = preferenceSaveChain.then(async () => {
+        try {
+          await provider.savePreferences(raw);
+          const current = get();
+          const matchesErrorStatus =
+            preferenceErrorStatusId !== null && current.status?.id === preferenceErrorStatusId;
+          if (current.preferencesError !== null || matchesErrorStatus) {
+            preferenceErrorStatusId = null;
+            set({
+              preferencesError: null,
+              ...(matchesErrorStatus ? { status: null } : {}),
+            });
+          }
+        } catch (error) {
+          const message = `Could not save preferences: ${errorMessage(error)}`;
+          const status = nextStatus(message, "error");
+          preferenceErrorStatusId = status.id;
+          set({ preferencesError: message, status });
+        }
+      });
+      return preferenceSaveChain;
+    };
 
     const showContextMenu = (
       paneId: PaneId,
@@ -660,6 +707,10 @@ export function createAppStore(provider: FileProvider) {
       unsavedPrompt: null,
       saveConflict: null,
       aboutOpen: false,
+      preferences: DEFAULT_PREFERENCES,
+      preferencesOpen: false,
+      preferencesLoaded: false,
+      preferencesError: null,
       inspectorOpen: true,
       splitRatio: 0.5,
       status: null,
@@ -1009,6 +1060,67 @@ export function createAppStore(provider: FileProvider) {
 
       closeAbout() {
         set({ aboutOpen: false });
+      },
+
+      async loadPreferences() {
+        const fallback = parsePreferences(null).preferences;
+        try {
+          const raw = await provider.loadPreferences();
+          const { preferences, warning } = parsePreferences(raw);
+          set({
+            preferences,
+            preferencesLoaded: true,
+            ...(warning
+              ? {
+                  status: nextStatus(
+                    "Preferences could not be read; using defaults.",
+                    "warning",
+                  ),
+                }
+              : {}),
+          });
+        } catch {
+          set({
+            preferences: fallback,
+            preferencesLoaded: true,
+            status: nextStatus(
+              "Preferences could not be read; using defaults.",
+              "warning",
+            ),
+          });
+        }
+      },
+
+      openPreferences() {
+        set({ preferencesOpen: true });
+      },
+
+      closePreferences() {
+        set({ preferencesOpen: false });
+      },
+
+      setFontSize(fontSize) {
+        if (!isFontSizePreset(fontSize)) return Promise.resolve();
+        const state = get();
+        if (state.preferences.appearance.fontSize === fontSize) return Promise.resolve();
+        const preferences: Preferences = {
+          ...state.preferences,
+          appearance: { ...state.preferences.appearance, fontSize },
+        };
+        set({ preferences });
+        return persistPreferences(preferences);
+      },
+
+      setSaveFormat(format) {
+        if (!isSaveFormat(format)) return Promise.resolve();
+        const state = get();
+        if (state.preferences.save.format === format) return Promise.resolve();
+        const preferences: Preferences = {
+          ...state.preferences,
+          save: { format },
+        };
+        set({ preferences });
+        return persistPreferences(preferences);
       },
 
       setInspectorOpen(open) {

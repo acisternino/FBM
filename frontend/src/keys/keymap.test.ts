@@ -47,6 +47,8 @@ describe("platform shortcuts", () => {
     expect(formatShortcut("tree.reorderUp", true)).toBe("⌥↑");
     expect(formatShortcut("file.quit", false)).toBe("");
     expect(formatShortcut("help.about", true)).toBe("");
+    expect(formatShortcut("preferences.open", false)).toBe("Ctrl+,");
+    expect(formatShortcut("preferences.open", true)).toBe("⌘,");
     expect(formatShortcutSpec({ key: "ArrowDown", primary: true }, false)).toBe("Ctrl+↓");
   });
 });
@@ -64,6 +66,14 @@ describe("resolveKeyCommand", () => {
       resolveKeyCommand(key("S", { ctrlKey: true, shiftKey: true }), pc)?.command,
     ).toBe("file.saveAs");
     expect(resolveKeyCommand(key("s", { metaKey: true }), mac)?.command).toBe("file.save");
+    expect(resolveKeyCommand(key(",", { ctrlKey: true }), pc)?.command).toBe(
+      "preferences.open",
+    );
+    expect(resolveKeyCommand(key(",", { metaKey: true }), mac)?.command).toBe(
+      "preferences.open",
+    );
+    expect(resolveKeyCommand(key(",", { metaKey: true }), pc)).toBeNull();
+    expect(resolveKeyCommand(key(",", { ctrlKey: true, shiftKey: true }), pc)).toBeNull();
   });
 
   it("maps undo/redo and clipboard shortcuts", () => {

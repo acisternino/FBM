@@ -22,6 +22,7 @@ export const COMMAND_LABELS: Record<CommandId, string> = {
   "file.save": "Save",
   "file.saveAs": "Save As…",
   "file.quit": "Quit",
+  "preferences.open": "Preferences…",
   "help.about": "About",
   "input.commit": "Commit",
   "input.cancel": "Cancel",
@@ -60,6 +61,7 @@ export function isCommandEnabled(id: CommandId, state: AppStoreState): boolean {
   switch (id) {
     case "file.open":
     case "file.quit":
+    case "preferences.open":
     case "help.about":
       return true;
     case "file.save":
@@ -162,6 +164,9 @@ export function dispatchCommand(
       return true;
     case "file.quit":
       state.quitApp();
+      return true;
+    case "preferences.open":
+      state.openPreferences();
       return true;
     case "help.about":
       state.openAbout();
