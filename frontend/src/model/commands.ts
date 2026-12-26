@@ -9,6 +9,7 @@ import {
   canRedo,
   canUndo,
 } from "./history";
+import { isCutClipboardValid } from "./clipboard";
 import { isAppDirty } from "./store";
 
 export interface CommandDescriptor {
@@ -70,8 +71,23 @@ export function isCommandEnabled(id: CommandId, state: AppStoreState): boolean {
     case "history.redo":
       return Boolean(state.history) && canRedo(state.history!);
     case "clipboard.cut":
-    case "clipboard.copy":
-    case "clipboard.paste":
+    case "clipboard.copy": {
+      if (!hasDoc || !doc) return false;
+      const targets = getCommandTargets(doc, state.view.panes[state.view.activePane]);
+      return targets.payloadIds.length > 0;
+    }
+    case "clipboard.paste": {
+      if (!hasDoc || !doc) return false;
+      if (state.clipboard.mode === null) return false;
+      if (
+        state.clipboard.mode === "cut" &&
+        !isCutClipboardValid(doc, state.clipboard)
+      ) {
+        return false;
+      }
+      const targets = getCommandTargets(doc, state.view.panes[state.view.activePane]);
+      return targets.pasteParentId !== null;
+    }
     case "contextMenu.open":
     case "input.commit":
     case "input.cancel":
@@ -139,6 +155,15 @@ export function dispatchCommand(
       return true;
     case "history.redo":
       state.redo();
+      return true;
+    case "clipboard.cut":
+      state.cutSelection();
+      return true;
+    case "clipboard.copy":
+      state.copySelection();
+      return true;
+    case "clipboard.paste":
+      state.pasteClipboard();
       return true;
     case "node.edit":
       state.focusTitleField();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createAppStore } from "./store";
+import { createAppStore, isAppDirty } from "./store";
 import { getVisibleRows } from "./selection";
 import { createFakeFileProvider, FAKE_SAMPLE_PATH } from "../platform/fake";
 import {
@@ -683,5 +683,291 @@ describe("Milestone 4 drag-and-drop store actions", () => {
     expect(store.getState().reorderSelection(-1)).toBe(false);
     expect(store.getState().status?.kind).toBe("info");
     expect(store.getState().status?.text).toBe("Select rows in the same folder to reorder.");
+  });
+});
+
+describe("Milestone 5 clipboard and undo/redo store actions", () => {
+  async function openRichClipboardStore() {
+    const provider = createFakeFileProvider({
+      sampleContent: JSON.stringify(createRichPlacesDoc()),
+    });
+    const store = createAppStore(provider);
+    await store.getState().openFile();
+    return store;
+  }
+
+  it("copies snapshots and pastes fresh copies repeatedly without clearing clipboard", async () => {
+    const store = await openRichClipboardStore();
+    store.getState().toggleExpanded("left", "menu________");
+    store.getState().selectRow("left", "aaaaaaaaaaaa");
+    expect(store.getState().copySelection()).toBe(true);
+    const copiedClipboard = store.getState().clipboard;
+    expect(copiedClipboard.mode).toBe("copy");
+    if (copiedClipboard.mode !== "copy") return;
+    expect(copiedClipboard.sourceIds).toEqual(["aaaaaaaaaaaa"]);
+    expect(store.getState().status?.text).toBe("Copied 1 item");
+    expect(store.getState().history!.revision).toBe(0);
+    expect(store.getState().history!.savedRevision).toBe(0);
+    expect(isAppDirty(store.getState())).toBe(false);
+
+    // Target is cursor-based: select the Toolbar built-in folder row.
+    store.getState().selectRow("left", "toolbar_____");
+    expect(store.getState().pasteClipboard()).toBe(true);
+    let state = store.getState();
+    let doc = state.history!.present;
+    const firstId = state.view.panes.left.selection[0];
+    expect(firstId).toBeDefined();
+    expect(firstId).not.toBe("aaaaaaaaaaaa");
+    expect(doc.nodes["toolbar_____"].children).toEqual(["eeeeeeeeeeee", firstId]);
+    expect(doc.nodes[firstId].raw.title).toBe("Zebra");
+    expect(state.view.panes.left.expanded.has("toolbar_____")).toBe(true);
+    expect(state.view.panes.left.cursorId).toBe(firstId);
+    expect(state.status?.text).toBe("Pasted 1 item");
+    expect(state.history!.past).toHaveLength(1);
+    expect(state.history!.past[0].label).toBe("Paste");
+    expect(state.clipboard).toBe(copiedClipboard); // copy clipboard persists
+    expect(isAppDirty(state)).toBe(true);
+
+    // Pasting again uses the new leaf cursor's parent (toolbar) and fresh ids.
+    expect(store.getState().pasteClipboard()).toBe(true);
+    state = store.getState();
+    doc = state.history!.present;
+    const secondId = state.view.panes.left.selection[0];
+    expect(secondId).toBeDefined();
+    expect(secondId).not.toBe(firstId);
+    expect(doc.nodes["toolbar_____"].children).toEqual([
+      "eeeeeeeeeeee",
+      firstId,
+      secondId,
+    ]);
+    expect(state.history!.past).toHaveLength(2);
+    const highWater = doc.nextId;
+
+    // Undo restores selection/cursor and clears dirty back to the saved revision.
+    store.getState().undo();
+    state = store.getState();
+    expect(state.history!.present.nodes["toolbar_____"].children).toEqual([
+      "eeeeeeeeeeee",
+      firstId,
+    ]);
+    expect(state.view.panes.left.selection).toEqual([firstId]);
+    expect(state.view.panes.left.cursorId).toBe(firstId);
+    expect(state.status?.text).toBe("Undo: Paste");
+    expect(state.history!.present.nextId).toBe(highWater);
+    expect(state.clipboard).toBe(copiedClipboard);
+    store.getState().undo();
+    state = store.getState();
+    expect(state.history!.present.nodes["toolbar_____"].children).toEqual([
+      "eeeeeeeeeeee",
+    ]);
+    expect(state.view.panes.left.selection).toEqual(["toolbar_____"]);
+    expect(state.view.panes.left.cursorId).toBe("toolbar_____");
+    expect(isAppDirty(state)).toBe(false);
+    expect(state.history!.present.nextId).toBe(highWater);
+
+    // Undo never rewinds the high-water mark; the next paste cannot reuse ids.
+    expect(store.getState().pasteClipboard()).toBe(true);
+    state = store.getState();
+    const thirdId = state.view.panes.left.selection[0];
+    expect(thirdId).toBeDefined();
+    expect(thirdId).not.toBe(firstId);
+    expect(thirdId).not.toBe(secondId);
+    expect(state.history!.present.nodes["toolbar_____"].children).toContain(thirdId);
+
+    store.getState().redo();
+    // A new action after undo truncated the redo branch; this redo is a no-op.
+    expect(store.getState().history!.future).toHaveLength(0);
+  });
+
+  it("cuts live ids, pastes as a move via cursor target, clears clipboard and restores views", async () => {
+    const store = await openRichClipboardStore();
+    store.getState().toggleExpanded("left", "menu________");
+    store.getState().selectRow("left", "dddddddddddd");
+    expect(store.getState().cutSelection()).toBe(true);
+    let state = store.getState();
+    expect(state.clipboard.mode).toBe("cut");
+    if (state.clipboard.mode === "cut") {
+      expect(state.clipboard.entries).toEqual([
+        { id: "dddddddddddd", parentId: "menu________" },
+      ]);
+    }
+    expect(state.status?.text).toBe("Cut 1 item");
+    expect(state.history!.revision).toBe(0);
+    expect(isAppDirty(state)).toBe(false);
+
+    // Select Toolbar built-in row as paste target (folder).
+    store.getState().selectRow("left", "toolbar_____");
+    expect(store.getState().pasteClipboard()).toBe(true);
+    state = store.getState();
+    expect(state.clipboard.mode).toBeNull();
+    expect(state.history!.present.nodes["dddddddddddd"].parentId).toBe("toolbar_____");
+    expect(state.history!.present.nodes["toolbar_____"].children).toEqual([
+      "eeeeeeeeeeee",
+      "dddddddddddd",
+    ]);
+    expect(state.history!.present.nodes["menu________"].children).not.toContain(
+      "dddddddddddd",
+    );
+    expect(state.view.panes.left.selection).toEqual(["dddddddddddd"]);
+    expect(state.view.panes.left.cursorId).toBe("dddddddddddd");
+    expect(state.history!.past[0].label).toBe("Paste");
+    expect(state.status?.text).toBe("Pasted 1 item");
+    expect(isAppDirty(state)).toBe(true);
+
+    store.getState().undo();
+    state = store.getState();
+    expect(state.history!.present.nodes["dddddddddddd"].parentId).toBe("menu________");
+    expect(state.history!.present.nodes["menu________"].children).toEqual([
+      "aaaaaaaaaaaa",
+      "ssssssssssss",
+      "bbbbbbbbbbbb",
+      "ffffffffffff",
+      "dddddddddddd",
+    ]);
+    expect(state.view.panes.left.selection).toEqual(["toolbar_____"]);
+    expect(state.view.panes.left.cursorId).toBe("toolbar_____");
+    expect(state.clipboard.mode).toBeNull();
+    expect(isAppDirty(state)).toBe(false);
+
+    store.getState().redo();
+    state = store.getState();
+    expect(state.history!.present.nodes["toolbar_____"].children).toEqual([
+      "eeeeeeeeeeee",
+      "dddddddddddd",
+    ]);
+    expect(state.view.panes.left.selection).toEqual(["dddddddddddd"]);
+    expect(state.view.panes.left.cursorId).toBe("dddddddddddd");
+    expect(isAppDirty(state)).toBe(true);
+  });
+
+  it("uses the cursor (not selection) for paste target and expands the destination parent", async () => {
+    const store = await openRichClipboardStore();
+    store.getState().toggleExpanded("left", "menu________");
+    store.getState().selectRow("left", "aaaaaaaaaaaa");
+    expect(store.getState().copySelection()).toBe(true);
+    // Move cursor without changing selection to the Toolbar folder row.
+    for (let i = 0; i < 5; i += 1) {
+      store.getState().moveCursor("left", "down", { preserveSelection: true });
+    }
+    expect(store.getState().view.panes.left.cursorId).toBe("toolbar_____");
+    expect(store.getState().view.panes.left.selection).toEqual(["aaaaaaaaaaaa"]);
+
+    expect(store.getState().pasteClipboard()).toBe(true);
+    const state = store.getState();
+    const inserted = state.view.panes.left.selection;
+    expect(inserted).toHaveLength(1);
+    expect(state.history!.present.nodes["toolbar_____"].children).toEqual([
+      "eeeeeeeeeeee",
+      inserted[0],
+    ]);
+    expect(state.history!.present.nodes["menu________"].children).toHaveLength(5);
+    expect(state.view.panes.left.cursorId).toBe(inserted[0]);
+  });
+
+  it("pastes copy at a leaf cursor's parent and reports cycle/no-target/D14 failures", async () => {
+    const store = await openRichClipboardStore();
+    store.getState().toggleExpanded("left", "menu________");
+    store.getState().selectRow("left", "aaaaaaaaaaaa");
+    store.getState().copySelection();
+
+    // Leaf cursor target = its parent folder.
+    store.getState().toggleExpanded("left", "toolbar_____");
+    store.getState().selectRow("left", "eeeeeeeeeeee");
+    expect(store.getState().pasteClipboard()).toBe(true);
+    let state = store.getState();
+    const inserted = state.view.panes.left.selection[0];
+    expect(state.history!.present.nodes["toolbar_____"].children).toEqual([
+      "eeeeeeeeeeee",
+      inserted,
+    ]);
+
+    // Copying a folder into itself is rejected and keeps the copy clipboard.
+    store.getState().selectRow("left", "ffffffffffff");
+    store.getState().copySelection();
+    const folderClipboard = store.getState().clipboard;
+    expect(store.getState().pasteClipboard()).toBe(false);
+    state = store.getState();
+    expect(state.status?.kind).toBe("error");
+    expect(state.status?.text).toMatch(/Paste failed:.*itself|descendant/i);
+    expect(state.clipboard).toBe(folderClipboard);
+
+    // No cursor fails even when a clipboard exists.
+    store.setState({
+      view: {
+        ...state.view,
+        panes: {
+          ...state.view.panes,
+          left: { ...state.view.panes.left, cursorId: null },
+        },
+      },
+    });
+    expect(store.getState().pasteClipboard()).toBe(false);
+    expect(store.getState().status?.text).toMatch(/No valid paste target/i);
+
+    // D14: cutting the last child of a built-in and pasting elsewhere keeps cut clipboard.
+    store.getState().toggleExpanded("left", "unfiled_____");
+    store.getState().selectRow("left", "111111111111");
+    store.getState().cutSelection();
+    const cutClipboard = store.getState().clipboard;
+    const historyBefore = store.getState().history;
+    store.getState().selectRow("left", "toolbar_____");
+    expect(store.getState().pasteClipboard()).toBe(false);
+    state = store.getState();
+    expect(state.status?.text).toMatch(/Paste failed:.*Other Bookmarks/);
+    expect(state.clipboard).toBe(cutClipboard);
+    expect(state.history).toBe(historyBefore);
+  });
+
+  it("invalidates and clears a cut clipboard after moves or undo removes a cut node; copy survives", async () => {
+    const store = await openRichClipboardStore();
+    store.getState().toggleExpanded("left", "menu________");
+    store.getState().selectRow("left", "dddddddddddd");
+    store.getState().cutSelection();
+    expect(store.getState().clipboard.mode).toBe("cut");
+
+    // Moving the cut node via DnD changes its parent -> cut clipboard is cleared.
+    const moved = store.getState().dropNodes(
+      "move",
+      ["dddddddddddd"],
+      "left",
+      "left",
+      { zone: "into", targetId: "toolbar_____" },
+    );
+    expect(moved).toMatchObject({ ok: true, changed: true });
+    expect(store.getState().clipboard.mode).toBeNull();
+
+    // Copy clipboard snapshot survives an undo that removes a pasted copy.
+    store.getState().selectRow("left", "aaaaaaaaaaaa");
+    store.getState().copySelection();
+    const copyClipboard = store.getState().clipboard;
+    store.getState().selectRow("left", "toolbar_____");
+    expect(store.getState().pasteClipboard()).toBe(true);
+    const pastedId = store.getState().view.panes.left.selection[0];
+    expect(store.getState().clipboard).toBe(copyClipboard);
+    expect(store.getState().cutSelection()).toBe(true);
+    expect(store.getState().clipboard.mode).toBe("cut");
+    store.getState().undo();
+    expect(store.getState().history!.present.nodes[pastedId]).toBeUndefined();
+    expect(store.getState().clipboard.mode).toBeNull();
+  });
+
+  it("resets clipboard and history when another document opens", async () => {
+    const store = await openStore();
+    store.getState().toggleExpanded("left", "menu________");
+    store.getState().selectRow("left", "KqtHyRpn9LM4");
+    store.getState().copySelection();
+    store.getState().selectRow("left", "unfiled_____");
+    store.getState().pasteClipboard();
+    expect(store.getState().clipboard.mode).toBe("copy");
+    expect(store.getState().history!.past.length).toBeGreaterThan(0);
+
+    store.getState().loadOpenedFile(
+      openedFile(JSON.stringify(createRichPlacesDoc()), "/virtual/rich.json"),
+    );
+    const state = store.getState();
+    expect(state.clipboard.mode).toBeNull();
+    expect(state.history!.past).toHaveLength(0);
+    expect(state.history!.present.filePath).toBe("/virtual/rich.json");
+    expect(isAppDirty(state)).toBe(false);
   });
 });

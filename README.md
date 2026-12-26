@@ -2,7 +2,7 @@
 
 A cross-platform desktop utility for editing **Firefox Places bookmarks-backup JSON files** (`bookmarks-YYYY-MM-DD.json`) through a classical, keyboard-first dual-pane tree interface.
 
-> **Status:** Milestone 4 complete (pointer-event drag-and-drop; awaiting user review) — classical minimal application shell, read-only dual-pane tree UI with virtualization, and pointer-event drag-and-drop over the Milestone 2 Places/model layers. Clipboard/undo UI, sorting, editing and repair UX arrive in Milestones 5–9.
+> **Status:** Milestone 5 complete (clipboard and undo/redo UI; awaiting user review) — classical minimal application shell, read-only dual-pane tree UI with virtualization, pointer-event drag-and-drop, and internal cut/copy/paste with undo/redo over the Milestone 2 Places/model layers. Folder sorting, editing/repair UX and file lifecycle arrive in Milestones 6–9.
 
 ## What it will do
 
@@ -22,6 +22,14 @@ Target platforms: Windows, macOS, Linux (no mobile).
 - **React + TypeScript + Vite**
 - Zustand + Immer, pointer-event drag-and-drop (thin custom pointer layer chosen by the Milestone 1 spike, see [docs/dnd-spike.md](docs/dnd-spike.md)), Zod
 - Vitest, React Testing Library, Playwright, Go tests
+
+## Clipboard and undo/redo (Milestone 5)
+
+- **Keyboard-first clipboard commands (§6/§7/§9)**: Ctrl/Cmd+X (cut), Ctrl/Cmd+C (copy) and Ctrl/Cmd+V (paste) dispatch through the command dispatcher; per §10.1 there is still no Edit menu or toolbar clipboard buttons. Cut/copy act on the active pane's pruned selection (built-ins and read-only extra roots excluded) and are disabled for empty/built-in-only selections or in repair mode; paste is cursor-based (focused folder row itself, otherwise its parent folder) and disabled with no cursor, no valid target, empty clipboard or stale cut clipboard.
+- **Internal clipboard semantics**: cut stores live ids + parent ids and dims the payload rows (`.tree-row.cut`) in both panes without touching the document, history or dirty state; it survives unrelated edits but is invalidated/cleared on paste success, document open/repair, or whenever a cut node disappears or changes parent (including moves via DnD and undo/redo). Copy stores an immutable deep subtree snapshot at copy time that stays valid across edits, undo/redo and repeated pastes until replaced or the document changes. Paste errors leave the document untouched; D14/cycle rejections keep the clipboard and show `Paste failed: …` in the status bar.
+- **Paste behavior**: copy paste materializes fresh guids/ids/timestamps via the operation environment and rewrites copied `place:` references; cut paste performs a live move preserving identities/timestamps/content. `nextId` remains a monotonic high-water mark outside history, so undo/redo never reuses ids. The destination parent auto-expands in the active pane and inserted/moved nodes are selected there (cursor on the first); the other pane is reconciled. Paste is one undoable command labelled `Paste`; no-op pastes create no history entry.
+- **Undo/redo UI**: Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z (plus Ctrl+Y on Windows/Linux) dispatch through the same keymap/dispatcher; availability follows history/future stacks. Undo/redo restore order, identities, timestamps and before/after pane selection/cursor (auto-expanding parents needed to reveal restored selection), show `Undo: …` / `Redo: …` statuses, and leave the clipboard's copy snapshot intact. Dirty state is derived from history revision vs saved revision: the status-bar **● Modified** marker and window-title dot appear after copy/cut-paste operations and clear when undoing back to the saved revision; redo or new actions mark dirty again, and new actions after undo truncate redo while continuing the id high-water mark. Opening another document or entering repair mode resets clipboard and history.
+- **Tests**: Vitest model/command tests (`commands.test.ts`, clipboard/store suites) plus Playwright `e2e/clipboard.spec.ts` covering keyboard cut/copy/paste, cut dimming in both panes, persistent copy snapshots with fresh ids, cursor-based paste into expanded destinations, D14 paste failure, undo/redo selection/cursor restoration, title/dirty-marker lifecycle and document-open resets.
 
 ## Drag and drop (Milestone 4)
 
@@ -58,7 +66,7 @@ Target platforms: Windows, macOS, Linux (no mobile).
   - `sort.ts`: separator-delimited stable section sorting with injectable `Intl.Collator`, timestamps and undo semantics.
   - `dnd.ts`: pure `resolveDrop` (before/after/into zones, modifiers, D14, cycles, no-op detection).
   - `selection.ts`, `clipboard.ts`, `history.ts`: selection pruning/payloads, cursor-vs-selection command targets, collapse reconciliation, cut/copy clipboard snapshots and staleness, immutable-snapshot undo/redo with saved revision and monotonic `nextId` high-water mark.
-- Unit/component tests cover pre-scan, occurrence parsing, validation, repair actions, projection/serialization of the real example (loaded read-only: 5,190 nodes, 0 errors, root index-gap warning), operation guards, copy references, sorting, `resolveDrop`, selection/clipboard, undo/redo, keymap, store and shell interactions (Vitest: 18 files, 188 tests).
+- Unit/component tests cover pre-scan, occurrence parsing, validation, repair actions, projection/serialization of the real example (loaded read-only: 5,190 nodes, 0 errors, root index-gap warning), operation guards, copy references, sorting, `resolveDrop`, selection/clipboard, undo/redo, keymap, store and shell interactions (Vitest: 19 files, 196 tests).
 
 ## Development
 

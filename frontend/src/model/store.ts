@@ -26,6 +26,7 @@ import {
   payloadSelection,
   reconcileCollapse,
   reconcilePaneState,
+  resolvePasteTarget,
   selectInsertedInPane,
   selectRange,
   toggleSelection,
@@ -33,7 +34,14 @@ import {
 import { applyDrop, moveNodes } from "./operations";
 import type { DropMode, DropTarget } from "./dnd";
 import { isExtraRootSubtree } from "./guards";
-import { createClipboard, type ClipboardState } from "./clipboard";
+import {
+  copySelection as buildCopyClipboard,
+  createClipboard,
+  cutSelection as buildCutClipboard,
+  isCutClipboardValid,
+  pasteClipboard as pasteFromClipboard,
+  type ClipboardState,
+} from "./clipboard";
 import {
   commitHistory,
   createHistory,
@@ -122,6 +130,9 @@ export interface AppStoreState {
     wasSelected: boolean,
     beforeSelection: readonly NodeId[],
   ): NodeId[];
+  cutSelection(): boolean;
+  copySelection(): boolean;
+  pasteClipboard(): boolean;
   dropNodes(
     mode: DropMode,
     payloadIds: readonly NodeId[],
@@ -210,6 +221,14 @@ function snapshotViewFocus(view: ViewState): ViewFocus {
       },
     },
   };
+}
+
+function reconcileClipboard(
+  doc: DocumentState,
+  clipboard: ClipboardState,
+): ClipboardState {
+  if (clipboard.mode !== "cut") return clipboard;
+  return isCutClipboardValid(doc, clipboard) ? clipboard : createClipboard();
 }
 
 function reconcileViewWithDoc(doc: DocumentState, view: ViewState): ViewState {
@@ -722,6 +741,118 @@ export function createAppStore(provider: FileProvider) {
         return payload;
       },
 
+      cutSelection() {
+        const state = get();
+        const doc = presentDoc();
+        if (!doc || state.repair) return false;
+        const pane = state.view.panes[state.view.activePane];
+        const clipboard = buildCutClipboard(doc, pane.selection);
+        if (clipboard.mode !== "cut") {
+          set({ status: nextStatus("Select one or more items to cut.") });
+          return false;
+        }
+        const count = clipboard.entries.length;
+        set({
+          clipboard,
+          status: nextStatus(`Cut ${count} item${count === 1 ? "" : "s"}`),
+        });
+        return true;
+      },
+
+      copySelection() {
+        const state = get();
+        const doc = presentDoc();
+        if (!doc || state.repair) return false;
+        const pane = state.view.panes[state.view.activePane];
+        const clipboard = buildCopyClipboard(doc, pane.selection);
+        if (clipboard.mode !== "copy") {
+          set({ status: nextStatus("Select one or more items to copy.") });
+          return false;
+        }
+        const count = clipboard.sourceIds.length;
+        set({
+          clipboard,
+          status: nextStatus(`Copied ${count} item${count === 1 ? "" : "s"}`),
+        });
+        return true;
+      },
+
+      pasteClipboard() {
+        const state = get();
+        const doc = presentDoc();
+        if (!doc || state.repair) return false;
+        const activePane = state.view.activePane;
+        const pane = state.view.panes[activePane];
+        if (state.clipboard.mode === null) {
+          set({ status: nextStatus("Clipboard is empty.", "error") });
+          return false;
+        }
+        const env = createOperationEnv({
+          now: () => Date.now() * 1000,
+          nextId: doc.nextId,
+        });
+        const result = pasteFromClipboard(
+          doc,
+          state.clipboard,
+          { cursorId: pane.cursorId },
+          env,
+        );
+        if (!result.ok) {
+          const reason = result.error ?? "invalid paste target";
+          set({
+            clipboard: reconcileClipboard(doc, result.clipboard),
+            status: nextStatus(`Paste failed: ${reason}`, "error"),
+          });
+          return false;
+        }
+        if (!result.changed) {
+          set({
+            clipboard: reconcileClipboard(doc, result.clipboard),
+            status: nextStatus("No change"),
+          });
+          return false;
+        }
+        const nextDoc = result.state;
+        const insertedIds = result.insertedIds ?? [];
+        const parentId =
+          result.destinationParentId ??
+          resolvePasteTarget(doc, pane.cursorId) ??
+          doc.rootId;
+        const beforeFocus = snapshotViewFocus(state.view);
+        const otherPane: PaneId = activePane === "left" ? "right" : "left";
+        const nextPanes = { ...state.view.panes };
+        nextPanes[activePane] = selectInsertedInPane(
+          nextDoc,
+          state.view.panes[activePane],
+          parentId,
+          insertedIds,
+        );
+        nextPanes[otherPane] = reconcilePaneState(
+          nextDoc,
+          state.view.panes[otherPane],
+          state.view.panes[otherPane].expanded,
+        );
+        const nextView: ViewState = { activePane, panes: nextPanes };
+        const afterFocus = snapshotViewFocus(nextView);
+        const history = state.history
+          ? commitHistory(state.history, nextDoc, {
+              label: "Paste",
+              viewBefore: beforeFocus,
+              viewAfter: afterFocus,
+            })
+          : null;
+        const count = insertedIds.length;
+        const message = `Pasted ${count} item${count === 1 ? "" : "s"}`;
+        set({
+          history,
+          view: nextView,
+          clipboard: reconcileClipboard(nextDoc, result.clipboard),
+          inspectorOpen: insertedIds.length === 1 ? true : state.inspectorOpen,
+          status: nextStatus(message),
+        });
+        return true;
+      },
+
       dropNodes(mode, payloadIds, sourcePane, targetPane, target) {
         const state = get();
         const doc = presentDoc();
@@ -786,6 +917,7 @@ export function createAppStore(provider: FileProvider) {
         set({
           history,
           view: nextView,
+          clipboard: reconcileClipboard(nextDoc, state.clipboard),
           focusTreeRequest: state.focusTreeRequest + 1,
           inspectorOpen: insertedIds.length === 1 ? true : state.inspectorOpen,
           status: nextStatus(message),
@@ -886,6 +1018,7 @@ export function createAppStore(provider: FileProvider) {
         set({
           history,
           view: nextView,
+          clipboard: reconcileClipboard(nextDoc, state.clipboard),
           status: nextStatus(
             `Moved ${count} item${count === 1 ? "" : "s"} ${direction < 0 ? "up" : "down"}`,
           ),
@@ -906,6 +1039,7 @@ export function createAppStore(provider: FileProvider) {
         set({
           history: result.history,
           view: nextView,
+          clipboard: reconcileClipboard(doc, state.clipboard),
           status: nextStatus(`Undo: ${result.entry.label}`),
         });
       },
@@ -923,6 +1057,7 @@ export function createAppStore(provider: FileProvider) {
         set({
           history: result.history,
           view: nextView,
+          clipboard: reconcileClipboard(doc, state.clipboard),
           status: nextStatus(`Redo: ${result.entry.label}`),
         });
       },
