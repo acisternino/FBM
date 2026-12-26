@@ -12,7 +12,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
-    "bench:m3": "node scripts/m3-benchmark.mjs"
+    "bench:m3": "node scripts/m3-benchmark.mjs",
+    "test:firefox": "node scripts/m9-firefox-acceptance.mjs"
   },
   "dependencies": {
     "@wailsio/runtime": "3.2.0",

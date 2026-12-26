@@ -1,0 +1,237 @@
+# Milestone 9 — Firefox restore acceptance, packaging and release checklist
+
+Date: 2026-12-26. Host used for automated checks: Fedora Linux 45 (x86_64),
+Firefox 162.0.2 (`/usr/bin/firefox`), Wails v3.2.0, Go 1.27.5, Node.js 24.22.3,
+system Chromium 159 for Playwright.
+
+## 1. Real Firefox restore acceptance (automated)
+
+Command:
+
+```sh
+wails3 task test:firefox          # runs: cd frontend && npm run test:firefox
+# or directly:
+cd frontend && npm run test:firefox
+```
+
+Script: `frontend/scripts/m9-firefox-acceptance.mjs`. Environment overrides:
+`FBM_EXAMPLE_PATH` (default `/home/andrea/Development/bookmarks-2026-12-26.json`),
+`FIREFOX_BIN` (default `firefox`), `FBM_MARIONETTE_PORT` (default `2828`).
+`--keep` retains the generated outputs and disposable profiles under a temp
+directory for inspection; by default the temp directory is removed.
+
+The script reads the real example fixture **read-only** and generates five
+representative saved outputs through the actual fbm schema/model/save pipeline
+(`loadPlacesBackup`, `editNode`, `moveNodes`, `copyNodes`, `sortFolder`,
+`applyRepair`/`applyRawFieldEdit`, `projectToDocument`, `prepareSave`):
+
+1. **edit** — title (Unicode `✓ café 😀`), URI (`&` query chars) and canonical
+   tag edits on a real bookmark.
+2. **move** — moves a bookmark from Bookmarks Menu into Other Bookmarks.
+3. **copy-with-rewritten-place-ref** — sets a child bookmark URI to
+   `place:parent=<source-folder-guid>&queryType=1`, copies the folder into Other
+   Bookmarks, and verifies the copy's URI references the new folder guid while
+   the source reference is unchanged.
+4. **sort-sections** — sorts a real folder containing separator-delimited
+   sections (folders first, then non-folders, stable collation) and verifies the
+   resulting child order and fixed separator positions.
+5. **repaired-document** — damages a real document (missing guid/id, typeCode
+   mismatch, invalid URI/tags, missing built-in root marker), repairs it with
+   explicit repair offers plus a targeted URI edit, projects it, and saves it.
+
+Each output is restored into a **fresh disposable headless Firefox profile**
+using Marionette chrome APIs (`MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1`):
+
+```js
+BookmarkJSONUtils.importFromFile(path, { replace: true })
+BookmarkJSONUtils.exportToFile(exportedPath, { compress: false })
+```
+
+The script then verifies the Firefox-exported tree (node count, built-in roots,
+edited values/tags, moved parent, copied folder/rewritten place URI, exact
+sorted child order with separators fixed, repaired identity/type/root marker)
+and also re-runs fbm's load pipeline over the Firefox export.
+
+### Results (Firefox 162.0.2)
+
+| Case | Input bytes | Firefox imported bookmarks | Nodes round-tripped | Result |
+|---|---:|---:|---:|---|
+| edit | 2,427,767 | 4,712 | 5,190 | PASS |
+| move | 2,427,670 | 4,712 | 5,190 | PASS |
+| copy-with-rewritten-place-ref | 2,429,698 | 4,716 | 5,195 | PASS |
+| sort-sections | 2,427,712 | 4,712 | 5,190 | PASS |
+| repaired-document | 2,427,738 | 4,712 | 5,190 | PASS |
+
+Notes:
+
+- All fbm-saved inputs pass fbm validation with zero errors and are accepted by
+  Firefox's real importer; the example fixture is never modified (SHA-256
+  `ab3b48b5d483782256b9a8a8fd91324fb9cb9b849a5c7ddb10c8403292ebed19`).
+- Known Firefox quirk observed: after `replace: true` restore in a fresh
+  profile, Firefox's own `exportToFile` updates built-in root `dateAdded` to the
+  restore time while keeping the historical `lastModified`, which triggers
+  fbm's strict `timestamp-order` check if Firefox's re-export is loaded back
+  into fbm. This does not affect fbm-saved inputs or Firefox restore; the
+  acceptance script tolerates only that known exporter quirk when validating
+  Firefox's export and still checks every semantic probe and other error class.
+
+## 2. Packaging smoke (this Linux host)
+
+### Linux packages (built and inspected)
+
+```sh
+wails3 task linux:create:deb
+wails3 task linux:create:rpm
+wails3 task linux:create:aur
+```
+
+| Artifact | Size | SHA-256 | Notes |
+|---|---:|---|---|
+| `bin/fbm.deb` | 4.4 MB | `3c1279c80d961cbf070b9c6c3b3715903053428ebe04e4c1ccd64f464d6fc2eb` | `fbm 0.1.0-1 amd64`, Depends `libgtk-4-1`, `libwebkitgtk-6.0-4`; contains `/usr/local/bin/fbm`, desktop entry, 16–512 px hicolor icons |
+| `bin/fbm.rpm` | 4.5 MB | `c51063507117a72468796d3d42bca18b9ecb65376ac994393c9ee64ab164fe2c` | `fbm-0.1.0-1.x86_64`, vendor `fbm`, maintainer `Andrea Cisternino <andrea.cisternino@posteo.net>`, same payload |
+| `bin/fbm.pkg.tar.zst` | 4.4 MB | `a65149806a3e285d5b0e8bf95461c51c594674dffffb47c254944c17ac6e65eb` | Arch Linux package payload with same files/icons |
+
+Package metadata in `build/linux/nfpm/nfpm.yaml` now carries a concrete
+maintainer and vendor instead of the template placeholders. Packages were
+inspected with `ar`/`tar`, `rpm -qlp`/`rpm -qp`, and `tar --use-compress-program=zstd -tf`;
+installation itself was not performed on this host (would modify system paths).
+
+### AppImage
+
+Not run on this host. Wails' `generate appimage` implementation downloads its
+pinned external AppImage type-2 runtime / linuxdeploy tooling to a cache on
+first use (and the scaffold's `build/linux/appimage/build.sh` downloads
+`linuxdeploy`). Per the project rule against silently installing/downloading
+tools, this was left for an explicit tooling/network approval. Command once
+approved: `wails3 task linux:create:appimage`.
+
+### Cross-platform package build smoke
+
+- **Windows binary**: `wails3 task windows:build` succeeded on Linux using the
+  default CGO-free cross-compile, producing `bin/fbm.exe` (PE32+ x86_64,
+  ~11 MB). The NSIS installer was **not** built because `makensis` is not
+  installed; MSIX was not built because the MSIX/makeappx tooling is not
+  installed (`wails3 task install:msix:tools` would fetch/install it). Both
+  require the respective Windows build host or explicit tooling approval.
+- **macOS app bundle (unsigned cross-build)**: `wails3 task darwin:package
+  EXTRA_TAGS=purego` succeeded on Linux, producing `bin/fbm.app` containing a
+  Mach-O x86_64 executable, `Info.plist`, `icons.icns` and `Assets.car`.
+  Code signing was skipped automatically on Linux (`codesign` unavailable);
+  running, ad-hoc/Developer ID signing, notarization and DMG creation require
+  macOS (see below).
+
+## 3. Signing and notarization
+
+### Linux
+
+- GPG signing is supported by the scaffold tasks:
+  `wails3 setup signing` (stores password in keychain) then
+  `wails3 task linux:sign:deb`, `linux:sign:rpm`, or `linux:sign:packages`.
+  Optional vars `PGP_KEY` and `SIGN_ROLE` (origin/maint/archive/builder) can be
+  supplied in `build/linux/Taskfile.yml`.
+- Publish SHA-256 checksums alongside `.deb`/`.rpm`/`.pkg.tar.zst` (and any
+  AppImage); repository metadata (APT/RPM/Arch) should be signed separately by
+  the distribution channel.
+
+### Windows
+
+- Authenticode signing uses `wails3 setup signing` (certificate in keychain) or
+  task vars `SIGN_CERTIFICATE` (PFX path) / `SIGN_THUMBPRINT` and
+  `TIMESTAMP_SERVER` (default `http://timestamp.digicert.com`):
+  - `wails3 task windows:sign` signs `bin/fbm.exe`.
+  - `wails3 task windows:sign:installer` creates and signs the NSIS installer
+    (requires `makensis` on Windows).
+  - MSIX: `wails3 task windows:create:msix:package CERT_PATH=... PUBLISHER=...`
+    (requires makeappx/msix tooling); sign the `.msix` with the same
+    Authenticode certificate.
+- Verify with `signtool verify /pa /v <artifact>` and test SmartScreen on a
+  clean Windows 10/11 VM. WebView2 runtime is preinstalled on Windows 10/11;
+  the NSIS task can generate the bootstrap installer for older systems.
+
+### macOS
+
+- Build, sign and notarize on macOS with Xcode command-line tools:
+  1. `wails3 setup` — configure a Developer ID Application certificate/profile
+     and a notarytool keychain profile.
+  2. `wails3 task darwin:package` — build `.app` (universal via
+     `wails3 task darwin:package:universal`).
+  3. `wails3 task darwin:sign` — codesign with hardened runtime/entitlements.
+  4. `wails3 task darwin:sign:notarize` — sign, submit with `notarytool`,
+     wait, and staple the ticket.
+  5. `wails3 task darwin:package:dmg` — optionally create the distributable DMG
+     (sign/notarize the DMG as well).
+- Verify with `codesign --verify --deep --strict --verbose=2 bin/fbm.app`,
+  `spctl -a -vv bin/fbm.app`, and `xcrun stapler validate bin/fbm.app`.
+- Ad-hoc signing (`codesign --force --deep --sign -`) is only for local
+  development. Gatekeeper requires Developer ID signing + notarization on
+  macOS 10.15+; minimum deployment target in this project is macOS 12.0.
+
+## 4. Cross-OS manual smoke checklist
+
+Run on real **Linux (GTK4 + WebKitGTK 6.0)**, **Windows 10/11 (WebView2)** and
+**macOS 12+ (WKWebView)** — Playwright/browser tests are not a substitute.
+
+### Native file/packaging behavior
+- [ ] Install/run the platform package (`.deb`/`.rpm`/Arch/AppImage; Windows
+      `.exe`/NSIS/MSIX; macOS `.app`/`.dmg`), verify icon/desktop entry and CLI
+      argument opening (`fbm <backup.json>`).
+- [ ] File → Open native dialog filters `*.json`; cancel leaves document intact.
+- [ ] Open compressed `.jsonlz4` or `mozLz40` input shows the unsupported
+      compressed-backup message and leaves the previous document intact.
+- [ ] Open invalid object → repair mode; non-object/truncated/duplicate-key/unsafe
+      integer input shows clear error and keeps previous document.
+- [ ] Edit title/URI/tags, Save: 2-space indented UTF-8, original untouched until
+      success, one timestamped `.backup-<UTC timestamp>` created next to first
+      overwrite per target, second Save creates no extra backup.
+- [ ] Save As to new path writes even when clean, updates title/file path and
+      dirty marker, no backup for new target, resets backup flag for next Save.
+- [ ] Save As to existing path prompts overwrite, creates backup, writes clean.
+- [ ] External modification triggers Save conflict: Cancel keeps local dirty,
+      Reload replaces with disk content, Overwrite creates backup and writes.
+- [ ] Unsaved changes prompt (Save / Discard / Cancel) on Open, File → Quit and
+      native window close; Save resumes the pending action.
+- [ ] Title-bar `●` and status-bar `● Modified` track dirty/undo/saved revision.
+- [ ] About dialog, menus, toolbar disabled states, status counts/messages,
+      validation badge/panel, repair mode actions/undo/redo all work.
+
+### Keyboard and editors
+- [ ] Platform primary modifier (Ctrl vs Cmd) for Open/Save/Save As/Cut/Copy/Paste/
+      Undo/Redo/Select All; Ctrl+Y redo on Win/Linux.
+- [ ] Ctrl/Cmd+X/C/V dimming, stale-cut clearing, paste cursor targeting,
+      auto-expanded destination/selection and undo/redo restoration.
+- [ ] F2/inspector editing, Enter/blur commit, Esc revert, inline errors block
+      commit, tag chips/autocomplete/duplicates/delete-all, pending invalid blocks
+      Save and focuses field.
+- [ ] Alt+↑/↓ reorder; Shift+click/arrows selection; expansion keys/Tab panes.
+- [ ] Folder context menu via right-click, Shift+F10 and Menu key; folders-first
+      per-section sort, separators fixed, undo/redo/status summary.
+
+### Real-WebView pointer DnD (D12/§8)
+- [ ] Pointer drag threshold/preview with count badge/move-copy mode; no native
+      HTML5 ghost; invalid cursor on invalid targets/no indicator.
+- [ ] Before/after sibling reorder and folder middle “into” append (collapsed
+      folders valid); insertion line/into highlight.
+- [ ] 500 ms hover-to-expand on collapsed folder; cancels on leave/Escape/drop.
+- [ ] Auto-scroll near top/bottom pane edges mid-drag.
+- [ ] Cross-pane move: destination becomes active, parent auto-expands, moved
+      nodes selected, source pane reconciled; undo/redo restores both panes.
+- [ ] Multi-drag topmost selection pruning, built-ins excluded, relative order.
+- [ ] Copy modifier: Ctrl (Win/Linux), Option/⌥ (macOS); press/release mid-drag
+      switches mode and drop copies; source unchanged.
+- [ ] D14 rejection shows reason/status; Escape/blur/pointercancel cancels.
+- [ ] Separators ordinary DnD nodes; drops may cross them.
+
+### 20k-node / real data performance check
+- [ ] `wails3 task bench:m3` baseline passes on the build host; note medians
+      (expected virtualized ~74 DOM rows, ~100 ms render, ~+2.5 MB; see
+      `docs/m3-benchmark.md`).
+- [ ] Generate a temporary 20k-node backup using
+      `frontend/src/schema/places/fixtures/benchmark.ts` (`build20kDoc`) and open
+      it in the packaged app; expand all built-in folders in both panes; check
+      load/expand responsiveness, scrolling, selection latency, memory stability,
+      DnD near edges with virtualization, and undo history memory.
+- [ ] Load a copy of the real example (5,190 nodes) and spot-check counts, tags,
+      `place:` queries, separators, and round-trip save/reopen determinism.
+- [ ] Real Firefox restore smoke (`wails3 task test:firefox`) passes on the
+      release host with its installed Firefox; optionally import saved outputs
+      via Firefox Library → Import and Backup → Restore → Choose File.

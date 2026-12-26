@@ -2,7 +2,7 @@
 
 A cross-platform desktop utility for editing **Firefox Places bookmarks-backup JSON files** (`bookmarks-YYYY-MM-DD.json`) through a classical, keyboard-first dual-pane tree interface.
 
-> **Status:** Milestone 8 complete (file lifecycle core and wiring; awaiting user review) — classical minimal application shell, dual-pane tree UI with virtualization, pointer-event drag-and-drop, internal clipboard/undo-redo, separator-delimited folder sorting, inline inspector editing/repair mode, and full Open/Save/Save As lifecycle with fingerprint checks, mandatory backups, atomic writes and dirty prompts over the Go/TS layers. Firefox restore acceptance and packaging remain in Milestone 9.
+> **Status:** Milestone 9 complete (Firefox restore acceptance, packaging smoke and release checklist) — all MVP milestones implemented: classical minimal application shell, dual-pane virtualized tree UI, pointer-event DnD, clipboard/undo-redo, folder sorting, editing/repair UX, full file lifecycle, real Firefox restore acceptance and Linux/cross-platform packaging smoke. Real per-OS WebView/signing checks remain manual per `docs/m9-acceptance.md`.
 
 ## What it will do
 
@@ -22,6 +22,12 @@ Target platforms: Windows, macOS, Linux (no mobile).
 - **React + TypeScript + Vite**
 - Zustand + Immer, pointer-event drag-and-drop (thin custom pointer layer chosen by the Milestone 1 spike, see [docs/dnd-spike.md](docs/dnd-spike.md)), Zod
 - Vitest, React Testing Library, Playwright, Go tests
+
+## Firefox acceptance and packaging (Milestone 9)
+
+- **Real Firefox restore acceptance (automated)**: `wails3 task test:firefox` (`frontend/scripts/m9-firefox-acceptance.mjs`) generates five representative saved outputs from the real example through the app pipeline (edit title/URI/tags, move bookmark, copy folder with rewritten `place:parent=<new-guid>` reference, separator-delimited folder sort, repaired document) and restores each into a fresh disposable headless Firefox profile via Marionette chrome APIs (`BookmarkJSONUtils.importFromFile(..., {replace:true})`), exports Firefox's tree and verifies all semantics/counts/order/identities. All five cases pass on Firefox 162.0.2 on Fedora 45 (5,190–5,195 nodes round-tripped; results and known Firefox export timestamp-order quirk documented in [docs/m9-acceptance.md](docs/m9-acceptance.md)).
+- **Packaging smoke**: Linux `.deb`, `.rpm` and Arch `.pkg.tar.zst` packages built with nfpm and inspected (payload, dependencies, metadata, icons/desktop entry; SHA-256 recorded with concrete maintainer/vendor). Windows `bin/fbm.exe` cross-build (CGO-free) and unsigned macOS `bin/fbm.app` bundle cross-build (purego) succeeded; NSIS/MSIX and macOS signing/notarization require their native tooling (documented exact commands). AppImage generation was not run because Wails' generator downloads external AppImage tooling; documented for approval.
+- **Signing/notarization and manual checklist**: [docs/m9-acceptance.md](docs/m9-acceptance.md) documents Linux GPG package signing, Windows Authenticode/NSIS/MSIX signing, macOS Developer ID codesign + notarytool + stapling, and the cross-OS manual smoke checklist covering native dialogs/file lifecycle prompts, shortcut modifiers, real-WebView pointer DnD (hover-expand, auto-scroll, cross-pane, copy modifiers, invalid cursor/D14/Esc), packaging install/run and 20k-node/real-data performance.
 
 ## File lifecycle and wiring (Milestone 8)
 
@@ -108,6 +114,8 @@ wails3 task test:go
 wails3 task typecheck
 wails3 task test:e2e   # Playwright browser tests (uses system Chromium if present)
 wails3 task bench:m3   # 20k-node two-pane benchmark in headless Chromium
+wails3 task test:firefox  # real Firefox restore acceptance (disposable profiles)
+wails3 task package   # host platform packaging (see docs/m9-acceptance.md)
 ```
 
 Playwright is configured to use `/usr/bin/chromium-browser` when present, or `PLAYWRIGHT_CHROMIUM_EXECUTABLE`, so no browser download is required on this machine. WebKit browser tests would need `npx playwright install webkit` (downloads browser binaries). Real-WebView DnD and Firefox-restore acceptance checks remain manual/per-OS (plan §13).
@@ -116,6 +124,7 @@ Playwright is configured to use `/usr/bin/chromium-browser` when present, or `PL
 
 - [Implementation plan](docs/implementation-plan.md) — the authoritative specification and milestones.
 - [Milestone 1 DnD spike results](docs/dnd-spike.md) — real-WebView findings and chosen DnD approach.
+- [Milestone 9 acceptance, packaging and release checklist](docs/m9-acceptance.md) — Firefox restore results, Linux/cross-platform packaging smoke, signing/notarization and per-OS manual checks.
 - [AGENTS.md](AGENTS.md) — project rules for AI agents and contributors.
 
 ## License

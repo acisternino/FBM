@@ -84,6 +84,14 @@ tasks:
     cmds:
       - npm run bench:m3
 
+  test:firefox:
+    summary: Runs the Milestone 9 real Firefox restore acceptance test in disposable profiles
+    dir: frontend
+    deps:
+      - task: common:install:frontend:deps
+    cmds:
+      - npm run test:firefox
+
   install:msix:tools:
     summary: Installs tools required for Windows MSIX packaging
     cmds:
