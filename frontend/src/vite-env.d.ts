@@ -8,7 +8,11 @@ interface Window {
     writeExternalContent?: (path: string, content: string) => void;
     readFile?: (path: string) => string | undefined;
     setNextSavePath?: (path: string | null) => void;
+    seedPreferences?: (raw: string | null) => void;
+    readPreferences?: () => string | null;
+    failNextPreferencesSave?: () => void;
   };
-  /** Playwright/browser-test hook to inject a fixture into the fake provider. */
+  /** Playwright/browser-test hooks to inject fixtures into the fake provider. */
   __FBM_FAKE_SAMPLE__?: string;
+  __FBM_FAKE_PREFERENCES__?: string;
 }

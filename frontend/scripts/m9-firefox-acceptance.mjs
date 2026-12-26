@@ -4,9 +4,10 @@
  *
  * Generates representative saved outputs from the real fbm schema/model/save
  * pipeline (edit, move, copy with rewritten place: ref, folder sort with
- * separators, repaired document), restores each into a fresh disposable
- * headless Firefox profile via Marionette chrome APIs, exports the restored
- * tree back out of Firefox, and verifies the imported semantics.
+ * separators, repaired document, linearized single-line save), restores each
+ * into a fresh disposable headless Firefox profile via Marionette chrome APIs,
+ * exports the restored tree back out of Firefox, and verifies the imported
+ * semantics.
  *
  * The example fixture is only read, never modified.
  */
@@ -556,6 +557,48 @@ async function main() {
         assert(found.node.type === "text/x-moz-place", `repaired type = ${found.node.type}`);
         const menu = findBookmark(exportedRoot, "menu________");
         assert(menu?.node.root === "bookmarksMenuFolder", "repaired menu root marker missing");
+      },
+    });
+  }
+
+  // 6. Linearized (single-line) save with trailing newline.
+  {
+    const doc = loadFreshDoc();
+    const menu = doc.nodes["menu________"];
+    const targetId =
+      menu.children.find((id) => doc.nodes[id]?.kind === "bookmark") ??
+      Object.values(doc.nodes).find((node) => node.kind === "bookmark").id;
+    const title = "fbm linearized ✓ café 😀";
+    const uri = "https://example.org/fbm-linearized?a=1&b=2";
+    const tags = ["linearized", "acceptance"];
+    const edited = operations.editNode(doc, targetId, { title, uri, tags }, makeEnv(doc));
+    assert(edited.ok && edited.changed, `linearized edit failed: ${edited.error}`);
+    const prepared = adapter.prepareSave(edited.state, "linearized");
+    assert(prepared.ok, "linearized candidate invalid");
+    assert(prepared.text.endsWith("\n"), "linearized output must end with a newline");
+    assert(
+      prepared.text.indexOf("\n") === prepared.text.length - 1,
+      "linearized output must be a single line",
+    );
+    assert(
+      prepared.text === `${JSON.stringify(prepared.candidate)}\n`,
+      "linearized output must be compact JSON plus trailing newline",
+    );
+    const outputPath = path.join(workDir, "06-linearized.json");
+    fs.writeFileSync(outputPath, prepared.text);
+    cases.push({
+      name: "linearized",
+      inputPath: outputPath,
+      expectedNodeCount: Object.keys(edited.state.nodes).length,
+      verify(exportedRoot) {
+        const found = findBookmark(exportedRoot, targetId);
+        assert(found, `linearized bookmark ${targetId} missing after Firefox restore`);
+        assert(found.node.title === title, `linearized title mismatch: ${found.node.title}`);
+        assert(found.node.uri === uri, `linearized uri mismatch: ${found.node.uri}`);
+        assert(
+          found.node.tags === "acceptance,linearized",
+          `linearized tags mismatch: ${found.node.tags}`,
+        );
       },
     });
   }

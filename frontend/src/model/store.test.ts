@@ -10,7 +10,11 @@ import {
   MINIMAL_PLACES_BACKUP,
   MINIMAL_PLACES_BACKUP_JSON,
 } from "../schema/places/fixtures/minimal";
-import { serializeDocument } from "../schema/places/adapter";
+import {
+  buildNormalizedCandidate,
+  serializeCandidate,
+  serializeDocument,
+} from "../schema/places/adapter";
 import {
   createRichPlacesDoc,
   findChild,
@@ -1830,5 +1834,97 @@ describe("preferences store state", () => {
     store.getState().loadOpenedFile(openedFile(MINIMAL_PLACES_BACKUP_JSON, "/virtual/good.json"));
     expect(store.getState().preferences.appearance.fontSize).toBe(18);
     expect(store.getState().preferences.save.format).toBe("linearized");
+  });
+});
+
+describe("save format preference integration", () => {
+  it("Save As uses the current format and format-aware status text", async () => {
+    const provider = createFakeFileProvider();
+    const store = await openStore(provider);
+    const doc = store.getState().history!.present;
+
+    await store.getState().setSaveFormat("linearized");
+    provider.debug.setNextSavePath("/virtual/linear.json");
+    await store.getState().saveAsCopy();
+    expect(provider.debug.saved).toHaveLength(1);
+    expect(provider.debug.saved[0].path).toBe("/virtual/linear.json");
+    const linearContent = provider.debug.saved[0].content;
+    expect(linearContent).toBe(
+      serializeCandidate(buildNormalizedCandidate(doc), "linearized"),
+    );
+    expect(linearContent.endsWith("\n")).toBe(true);
+    expect(linearContent.slice(0, -1)).not.toContain("\n");
+    expect(store.getState().status?.text).toBe(
+      "Saved linearized copy to /virtual/linear.json",
+    );
+
+    await store.getState().setSaveFormat("indented");
+    provider.debug.setNextSavePath("/virtual/indented.json");
+    await store.getState().saveAsCopy();
+    expect(provider.debug.saved).toHaveLength(2);
+    expect(provider.debug.saved[1].content).toBe(
+      `${JSON.stringify(buildNormalizedCandidate(doc), null, 2)}\n`,
+    );
+    expect(store.getState().status?.text).toBe(
+      "Saved 2-space indented copy to /virtual/indented.json",
+    );
+  });
+
+  it("same-path Save uses the chosen format and clean Save stays a no-op", async () => {
+    const provider = createFakeFileProvider();
+    const store = await openStore(provider);
+    store.getState().editNodeField("KqtHyRpn9LM4", "title", "Linearized edit");
+    await store.getState().setSaveFormat("linearized");
+    expect(provider.debug.saved).toHaveLength(0);
+    expect(await store.getState().saveDocument()).toBe(true);
+    expect(provider.debug.saved).toHaveLength(1);
+    expect(provider.debug.saved[0].content.endsWith("\n")).toBe(true);
+    expect(provider.debug.saved[0].content.slice(0, -1)).not.toContain("\n");
+    expect(store.getState().status?.text).toBe(
+      `Saved ${FAKE_SAMPLE_PATH}`,
+    );
+    expect(isAppDirty(store.getState())).toBe(false);
+
+    // Changing format on a clean document does not write; Save remains a no-op.
+    await store.getState().setSaveFormat("indented");
+    expect(provider.debug.saved).toHaveLength(1);
+    expect(await store.getState().saveDocument()).toBe(false);
+    expect(provider.debug.saved).toHaveLength(1);
+
+    store.getState().editNodeField("KqtHyRpn9LM4", "title", "Indented edit");
+    expect(await store.getState().saveDocument()).toBe(true);
+    expect(provider.debug.saved).toHaveLength(2);
+    expect(provider.debug.saved[1].content).toBe(
+      `${JSON.stringify(
+        buildNormalizedCandidate(store.getState().history!.present),
+        null,
+        2,
+      )}\n`,
+    );
+    expect(store.getState().status?.text).toBe(`Saved ${FAKE_SAMPLE_PATH}`);
+  });
+
+  it("retains the prepared linearized format across Save As conflict resolution", async () => {
+    const provider = createFakeFileProvider();
+    const store = await openStore(provider);
+    await store.getState().setSaveFormat("linearized");
+    const existingPath = "/virtual/existing.json";
+    provider.debug.writeExternalContent(existingPath, '{"existing":true}\n');
+    provider.debug.setNextSavePath(existingPath);
+
+    await store.getState().saveAsCopy();
+    const conflict = store.getState().saveConflict;
+    expect(conflict).not.toBeNull();
+    expect(conflict?.format).toBe("linearized");
+    expect(conflict?.kind).toBe("target-exists");
+    // Changing the preference while the conflict is pending must not change
+    // the format used for the already-prepared pending content/message.
+    await store.getState().setSaveFormat("indented");
+    await store.getState().resolveSaveConflict("overwrite");
+    expect(provider.debug.saved).toHaveLength(1);
+    expect(provider.debug.saved[0].content.slice(0, -1)).not.toContain("\n");
+    expect(store.getState().status?.text).toBe(
+      `Saved linearized copy to ${existingPath}`,
+    );
   });
 });

@@ -1,8 +1,10 @@
 /**
- * Deterministic 2-space indented UTF-8 serialization and save candidate
- * preparation (plan §7, §11, D5, D6).
+ * Deterministic UTF-8 serialization (default 2-space indented, optional
+ * single-line linearized) and save candidate preparation (plan §7, §11, D5,
+ * revised D6).
  */
 import type { DocumentState, NodeId, ValidationReport } from "../../model/types";
+import type { SaveFormat } from "../../model/preferences";
 import { cloneJsonValue, hasOwn, isRecord, setOwn } from "./safe";
 import { prescanJson, type PrescanResult } from "./prescan";
 import { parseRaw } from "./raw";
@@ -38,13 +40,26 @@ export function buildNormalizedCandidate(doc: DocumentState): Record<string, unk
   return buildNode(doc.rootId, 0);
 }
 
-/** 2-space indented, raw UTF-8, trailing newline, no BOM. */
-export function serializeCandidate(candidate: Record<string, unknown>): string {
+/**
+ * Serializes a normalized candidate. Indented (default): 2-space indented,
+ * raw UTF-8, trailing newline, no BOM. Linearized: single JSON line with a
+ * trailing newline.
+ */
+export function serializeCandidate(
+  candidate: Record<string, unknown>,
+  format: SaveFormat = "indented",
+): string {
+  if (format === "linearized") {
+    return `${JSON.stringify(candidate)}\n`;
+  }
   return `${JSON.stringify(candidate, null, 2)}\n`;
 }
 
-export function serializeDocument(doc: DocumentState): string {
-  return serializeCandidate(buildNormalizedCandidate(doc));
+export function serializeDocument(
+  doc: DocumentState,
+  format: SaveFormat = "indented",
+): string {
+  return serializeCandidate(buildNormalizedCandidate(doc), format);
 }
 
 /**
@@ -86,10 +101,13 @@ export interface SavePreparation {
 
 /**
  * Save pipeline: build normalized candidate -> validate candidate (errors
- * block save) -> serialize 2-space text -> pre-scan serialized output as a
- * final sanity check. Warnings do not block.
+ * block save) -> serialize with the chosen format -> pre-scan serialized
+ * output as a final sanity check. Warnings do not block.
  */
-export function prepareSave(doc: DocumentState): SavePreparation {
+export function prepareSave(
+  doc: DocumentState,
+  format: SaveFormat = "indented",
+): SavePreparation {
   const candidate = buildNormalizedCandidate(doc);
   const candidateRaw = parseRaw(candidate);
   const validation = validateRaw(candidateRaw);
@@ -102,7 +120,7 @@ export function prepareSave(doc: DocumentState): SavePreparation {
       prescan: null,
     };
   }
-  const text = serializeCandidate(candidate);
+  const text = serializeCandidate(candidate, format);
   const prescan = prescanJson(text);
   return {
     ok: prescan.ok,

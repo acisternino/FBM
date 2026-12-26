@@ -163,6 +163,7 @@ export interface SaveConflictPromptState {
   pendingContent: string;
   expectedFingerprint: FileFingerprint | null;
   isSaveAs: boolean;
+  format: SaveFormat;
   currentFingerprint?: FileFingerprint | null;
 }
 
@@ -483,6 +484,7 @@ export function createAppStore(provider: FileProvider) {
     const applySavedResult = (
       intent: "save" | "saveAs",
       saved: SavedFile,
+      format: SaveFormat,
     ): void => {
       const state = get();
       const history = state.history;
@@ -498,7 +500,9 @@ export function createAppStore(provider: FileProvider) {
       });
       const baseMessage =
         intent === "saveAs"
-          ? `Saved 2-space indented copy to ${saved.path}`
+          ? format === "linearized"
+            ? `Saved linearized copy to ${saved.path}`
+            : `Saved 2-space indented copy to ${saved.path}`
           : `Saved ${saved.path}`;
       const message = saved.warning
         ? `${baseMessage} — warning: ${saved.warning}`
@@ -795,7 +799,8 @@ export function createAppStore(provider: FileProvider) {
         if (!doc.filePath) {
           return get().saveAsCopy();
         }
-        const prepared = prepareSave(doc);
+        const format = state.preferences.save.format;
+        const prepared = prepareSave(doc, format);
         if (!prepared.ok) {
           set({
             status: nextStatus(
@@ -832,6 +837,7 @@ export function createAppStore(provider: FileProvider) {
                 pendingContent: prepared.text,
                 expectedFingerprint: doc.fingerprint,
                 isSaveAs: false,
+                format,
                 currentFingerprint: response.conflict.currentFingerprint ?? null,
               },
             });
@@ -843,7 +849,7 @@ export function createAppStore(provider: FileProvider) {
             });
             return false;
           }
-          applySavedResult("save", response.saved);
+          applySavedResult("save", response.saved, format);
           await resumePromptAfterSave();
           return true;
         } catch (error) {
@@ -876,7 +882,8 @@ export function createAppStore(provider: FileProvider) {
           });
           return false;
         }
-        const prepared = prepareSave(doc);
+        const format = state.preferences.save.format;
+        const prepared = prepareSave(doc, format);
         if (!prepared.ok) {
           set({
             status: nextStatus(
@@ -926,6 +933,7 @@ export function createAppStore(provider: FileProvider) {
                 pendingContent: prepared.text,
                 expectedFingerprint,
                 isSaveAs: true,
+                format,
                 currentFingerprint: response.conflict.currentFingerprint ?? null,
               },
             });
@@ -940,7 +948,7 @@ export function createAppStore(provider: FileProvider) {
             });
             return false;
           }
-          applySavedResult("saveAs", response.saved);
+          applySavedResult("saveAs", response.saved, format);
           await resumePromptAfterSave();
           return true;
         } catch (error) {
@@ -1046,7 +1054,7 @@ export function createAppStore(provider: FileProvider) {
             });
             return;
           }
-          applySavedResult(conflict.intent, response.saved);
+          applySavedResult(conflict.intent, response.saved, conflict.format);
           await resumePromptAfterSave();
         } catch (error) {
           set({
