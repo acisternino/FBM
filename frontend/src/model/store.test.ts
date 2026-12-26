@@ -209,6 +209,16 @@ describe("application store", () => {
     expect(store.getState().splitRatio).toBe(0.85);
     store.getState().setSplitRatio(0.01);
     expect(store.getState().splitRatio).toBe(0.15);
+
+    expect(store.getState().inspectorWidth).toBe(300);
+    store.getState().setInspectorWidth(400.4);
+    expect(store.getState().inspectorWidth).toBe(400);
+    store.getState().setInspectorWidth(999);
+    expect(store.getState().inspectorWidth).toBe(520);
+    store.getState().setInspectorWidth(10);
+    expect(store.getState().inspectorWidth).toBe(260);
+    store.getState().setInspectorWidth(Number.NaN);
+    expect(store.getState().inspectorWidth).toBe(260);
   });
 
   it("reopens the inspector on single selection but not multi, and F2 focus requests", async () => {

@@ -296,10 +296,10 @@ Items display shortcut hints (Cmd symbols on macOS, Ctrl elsewhere); disabled st
 **Toolbar**: ~38px bar directly below the menu bar. Left-aligned buttons **Open**, **Save**, **Save As**; **About** right-aligned. Each button has a small local inline-SVG icon plus a short text label, tooltip with name + shortcut, hover/pressed states, and identical enabled/disabled state to the corresponding menu item. No other toolbar buttons (per confirmed minimal scope; undo/redo are keyboard shortcuts, not toolbar buttons).
 
 **Workspace** (fills height between toolbar and status bar; horizontal flex):
-- **Left pane** (flex 1, min-width ~280px) | **vertical splitter** (6px hit area, 1px visible line; drag to resize, double-click resets 50/50) | **Right pane** (flex 1, min-width ~280px) | **inspector sidebar** (~300px, min ~260px, collapsible via its header control).
+- **Left pane** (flex 1, min-width ~280px) | **vertical splitter** (6px hit area, 1px visible line; drag to resize, double-click resets 50/50) | **Right pane** (flex 1, min-width ~280px) | **inspector resize handle** (6px vertical separator; drag or ArrowLeft/ArrowRight in 16px steps, Shift = 32px, double-click/Home resets to 300px; visible only while the inspector is expanded) | **inspector sidebar** (default 300px, min 260px, hard max 520px, additionally capped to the workspace width so both tree panes always keep at least 280px each; collapsible via its header control).
 - The active pane is marked subtly (2px accent edge or focus ring); inactive pane's selection is muted. Each pane scrolls independently. No pane headers, breadcrumbs, tabs, or side navigation.
 - **Tree rows**: ~24px high, 16px indentation per depth; chevron for non-empty folders; small local SVG kind icon/badge (folder, bookmark, separator, opaque — never fetched favicons); display name ellipsized with full-title tooltip; built-in roots show friendly labels; separator rows render as muted divider rows with a small "Separator" badge so they remain selectable; opaque rows are muted with an "unknown" badge. Selected rows use the accent tint; cursor row has its own focus ring; cut rows are dimmed; drop indicators are a 1–2px accent line or an "into" row highlight; invalid targets show none.
-- **Inspector sidebar** (right): open by default; selecting a single node or pressing F2 ensures it is open (F2 also focuses the title field). Content states: single selection → property form (§10.2); multi-selection → "N items selected"; empty selection → hint "Select a single item to edit"; repair mode → raw repair/inspection panel. Internally scrollable; collapsing it gives the panes the full width. Manually collapsing it does not lose selection; selecting a single node reopens it.
+- **Inspector sidebar** (right): open by default; selecting a single node or pressing F2 ensures it is open (F2 also focuses the title field). Content states: single selection → property form (§10.2); multi-selection → "N items selected"; empty selection → hint "Select a single item to edit"; repair mode → raw repair/inspection panel. Internally scrollable; width is adjustable by dragging its left handle (or with the separator's keyboard controls; `role="separator"` with px aria values), session-only and remembered when collapsing/re-expanding; the dynamic maximum shrinks with the window so the two tree panes never go below their 280px minimum. Collapsing it gives the panes the full width. Manually collapsing it does not lose selection; selecting a single node reopens it.
 - **Status bar** (~24px, single line, 12px text, subtle top border): left side shows transient status messages ("Ready", "Opened …", "Saved", "Sorted 'Bookmarks Menu' — 12 items in 3 sections", "Copied 3 items", brief error summaries) that clear on the next action or after ~5 s; persistent "Repair mode — N errors" stays while applicable. Right side shows document stats and state, separated by thin dividers:
   - file basename (full path + file size in tooltip) and dirty marker ("Modified");
   - node counts: total nodes plus folders / bookmarks / separators (memoized from the document, e.g. `5,190 nodes · 214 folders · 4,712 bookmarks · 264 separators`);
@@ -429,13 +429,14 @@ fbm/
       main.tsx, App.tsx
       model/              # types.ts, store.ts, commands.ts, operations.ts,
                           # selection.ts, clipboard.ts, history.ts, sort.ts, dnd.ts,
-                          # preferences.ts (pure model/parse/serialize/row height)
+                          # preferences.ts (pure model/parse/serialize/row height),
+                          # layout.ts (inspector/pane resize constants + clamping)
       schema/places/      # prescan.ts (raw-text integrity scan), raw.ts
                           # (RawDocument/occurrences), adapter.ts, kinds.ts,
                           # identity.ts, fields.ts, validate.ts, repair.ts,
                           # serialize.ts, references.ts, fixtures/
       ui/                 # AppShell, MenuBar, Toolbar, StatusBar, Workspace,
-                          # Splitter, Pane, TreeRow, Inspector, TagEditor,
+                          # Splitter, InspectorResizer, Pane, TreeRow, Inspector, TagEditor,
                           # ContextMenu, AboutDialog, PreferencesDialog,
                           # preferencesApply.ts, ValidationPanel, RepairPanel,
                           # dialogs, tokens.css (theme variables), icons.tsx

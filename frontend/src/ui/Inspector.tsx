@@ -196,7 +196,7 @@ function SingleNodeInspector({
   );
 }
 
-export function Inspector() {
+export function Inspector({ width }: { width: number }) {
   const store = useAppStoreApi();
   const inspectorOpen = useAppStore((s) => s.inspectorOpen);
   const doc = useAppStore((s) => s.history?.present ?? null);
@@ -272,10 +272,14 @@ export function Inspector() {
 
   return (
     <aside
+      id="inspector-panel"
       className={`inspector ${inspectorOpen ? "" : "collapsed"}`}
       aria-label="Inspector"
       data-testid="inspector"
       data-open={inspectorOpen ? "true" : "false"}
+      style={
+        inspectorOpen ? { flexBasis: `${width}px`, width: `${width}px` } : undefined
+      }
     >
       <div className="inspector-header">
         {inspectorOpen && <span className="inspector-title">Inspector</span>}

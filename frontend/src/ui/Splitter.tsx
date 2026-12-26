@@ -1,4 +1,5 @@
 import { useCallback, useRef, type PointerEvent as ReactPointerEvent } from "react";
+import { PANE_MIN_WIDTH } from "../model/layout";
 import { useAppStore, useAppStoreApi } from "./AppStoreContext";
 
 export function Splitter() {
@@ -14,7 +15,7 @@ export function Splitter() {
       const rect = area.getBoundingClientRect();
       if (rect.width <= 0) return;
       const raw = (clientX - rect.left) / rect.width;
-      const minPane = 280;
+      const minPane = PANE_MIN_WIDTH;
       const minRatio = rect.width > minPane * 2 ? minPane / rect.width : 0.5;
       const clamped = Math.min(1 - minRatio, Math.max(minRatio, raw));
       store.getState().setSplitRatio(clamped);

@@ -1035,4 +1035,57 @@ describe("Preferences dialog", () => {
     expect(saved.appearance.fontSize).toBe(16);
     expect(saved.save.format).toBe("linearized");
   });
+
+  it("resizes the inspector sidebar via its handle and keyboard with a capped max width", async () => {
+    render(<App provider={minimalAppProvider()} />);
+    await screen.findByTestId("app-shell");
+    const resizer = screen.getByTestId("inspector-resizer");
+    const inspector = screen.getByTestId("inspector");
+
+    expect(resizer).toHaveAttribute("aria-valuemin", "260");
+    expect(resizer).toHaveAttribute("aria-valuemax", "520");
+    expect(resizer).toHaveAttribute("aria-valuenow", "300");
+    expect(inspector.style.width).toBe("300px");
+
+    // Pointer drag left widens the inspector (workspace width is unknown in jsdom -> hard cap).
+    fireEvent.pointerDown(resizer, { button: 0, clientX: 500 });
+    fireEvent.pointerMove(window, { clientX: 400 });
+    fireEvent.pointerUp(window);
+    expect(resizer).toHaveAttribute("aria-valuenow", "400");
+    expect(inspector.style.width).toBe("400px");
+
+    // Clamped at the 520px hard cap.
+    fireEvent.pointerDown(resizer, { button: 0, clientX: 500 });
+    fireEvent.pointerMove(window, { clientX: -600 });
+    fireEvent.pointerUp(window);
+    expect(resizer).toHaveAttribute("aria-valuenow", "520");
+    expect(inspector.style.width).toBe("520px");
+
+    // Clamped at the 260px minimum.
+    fireEvent.pointerDown(resizer, { button: 0, clientX: 500 });
+    fireEvent.pointerMove(window, { clientX: 2000 });
+    fireEvent.pointerUp(window);
+    expect(resizer).toHaveAttribute("aria-valuenow", "260");
+    expect(inspector.style.width).toBe("260px");
+
+    // Double-click resets to the 300px default.
+    fireEvent.doubleClick(resizer);
+    expect(resizer).toHaveAttribute("aria-valuenow", "300");
+
+    // Keyboard: ArrowLeft widens, Shift+ArrowRight narrows, Home resets.
+    fireEvent.keyDown(resizer, { key: "ArrowLeft" });
+    expect(resizer).toHaveAttribute("aria-valuenow", "316");
+    fireEvent.keyDown(resizer, { key: "ArrowRight", shiftKey: true });
+    expect(resizer).toHaveAttribute("aria-valuenow", "284");
+    fireEvent.keyDown(resizer, { key: "Home" });
+    expect(resizer).toHaveAttribute("aria-valuenow", "300");
+
+    // Collapsing hides the handle; expanding brings it back with the stored width.
+    fireEvent.click(screen.getByTestId("inspector-toggle"));
+    expect(screen.queryByTestId("inspector-resizer")).not.toBeInTheDocument();
+    expect(inspector).toHaveAttribute("data-open", "false");
+    fireEvent.click(screen.getByTestId("inspector-toggle"));
+    expect(screen.getByTestId("inspector-resizer")).toHaveAttribute("aria-valuenow", "300");
+    expect(screen.getByTestId("inspector").style.width).toBe("300px");
+  });
 });

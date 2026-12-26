@@ -30,7 +30,6 @@
   --status-height: 1.846rem;
   --row-height: 26px;
   --indent-size: 16px;
-  --inspector-width: 300px;
 }
 
 @media (prefers-color-scheme: dark) {

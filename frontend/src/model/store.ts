@@ -76,6 +76,11 @@ import type {
 } from "../platform/fileProvider";
 import { isWailsRuntime, quitApplication } from "../platform";
 import {
+  INSPECTOR_DEFAULT_WIDTH,
+  INSPECTOR_MAX_WIDTH,
+  INSPECTOR_MIN_WIDTH,
+} from "./layout";
+import {
   DEFAULT_PREFERENCES,
   isFontSizePreset,
   isSaveFormat,
@@ -199,6 +204,7 @@ export interface AppStoreState {
   preferencesLoaded: boolean;
   preferencesError: string | null;
   inspectorOpen: boolean;
+  inspectorWidth: number;
   splitRatio: number;
   status: StatusMessage | null;
   persistentStatus: string | null;
@@ -222,6 +228,7 @@ export interface AppStoreState {
   setFontSize(fontSize: FontSizePreset): Promise<void>;
   setSaveFormat(format: SaveFormat): Promise<void>;
   setInspectorOpen(open: boolean): void;
+  setInspectorWidth(width: number): void;
   setSplitRatio(ratio: number): void;
   setPaneScrollTop(paneId: PaneId, scrollTop: number): void;
   selectRow(paneId: PaneId, rowId: NodeId, modifiers?: PaneSelectionModifiers): void;
@@ -718,6 +725,7 @@ export function createAppStore(provider: FileProvider) {
       preferencesLoaded: false,
       preferencesError: null,
       inspectorOpen: true,
+      inspectorWidth: INSPECTOR_DEFAULT_WIDTH,
       splitRatio: 0.5,
       status: null,
       persistentStatus: null,
@@ -1138,6 +1146,16 @@ export function createAppStore(provider: FileProvider) {
 
       setInspectorOpen(open) {
         set({ inspectorOpen: open });
+      },
+
+      setInspectorWidth(width) {
+        if (!Number.isFinite(width)) return;
+        set({
+          inspectorWidth: Math.min(
+            INSPECTOR_MAX_WIDTH,
+            Math.max(INSPECTOR_MIN_WIDTH, Math.round(width)),
+          ),
+        });
       },
 
       setSplitRatio(ratio) {

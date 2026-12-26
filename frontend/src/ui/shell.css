@@ -464,22 +464,53 @@
 /* ---------- Inspector ---------- */
 
 .inspector {
-  flex: 0 0 var(--inspector-width);
-  width: var(--inspector-width);
-  min-width: 260px;
-  max-width: 340px;
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: none;
   min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
   background: var(--surface);
-  border-left: 1px solid var(--border);
 }
 
 .inspector.collapsed {
   flex: 0 0 30px;
   width: 30px;
   min-width: 30px;
+  border-left: 1px solid var(--border);
+}
+
+/* Drag/keyboard handle to resize the inspector sidebar. Width/limits are
+   enforced in JS (model/layout.ts) so the two tree panes keep at least 280px. */
+.inspector-resizer {
+  flex: 0 0 6px;
+  width: 6px;
+  position: relative;
+  cursor: col-resize;
+  touch-action: none;
+  background: transparent;
+}
+
+.inspector-resizer::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2.5px;
+  width: 1px;
+  background: var(--border);
+}
+
+.inspector-resizer:hover::before,
+.inspector-resizer:focus-visible::before {
+  left: 2px;
+  width: 2px;
+  background: var(--accent);
+}
+
+.inspector-resizer:focus-visible {
+  outline: none;
 }
 
 .inspector-header {
