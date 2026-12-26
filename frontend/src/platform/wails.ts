@@ -1,4 +1,4 @@
-import { DocumentService } from "../../bindings/fbm/internal/docsvc";
+import { DocumentService, PreferencesService } from "../../bindings/fbm/internal/docsvc";
 import type { FileProvider } from "./fileProvider";
 
 export function createWailsFileProvider(): FileProvider {
@@ -10,5 +10,7 @@ export function createWailsFileProvider(): FileProvider {
     saveDocument: (request) => DocumentService.SaveDocument(request),
     saveCopy: (content) => DocumentService.SaveCopy(content),
     saveCopyToPath: (path, content) => DocumentService.SaveCopyToPath(path, content),
+    loadPreferences: () => PreferencesService.LoadPreferences(),
+    savePreferences: (raw) => PreferencesService.SavePreferences(raw),
   };
 }

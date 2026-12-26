@@ -28,4 +28,7 @@ export interface FileProvider {
   // Legacy low-level copy APIs kept for compatibility and low-level tests.
   saveCopy(content: string): Promise<SavedFile | null>;
   saveCopyToPath(path: string, content: string): Promise<SavedFile | null>;
+  // Application preferences file transport (raw UTF-8 JSON).
+  loadPreferences(): Promise<string>;
+  savePreferences(raw: string): Promise<void>;
 }

@@ -17,12 +17,14 @@ var assets embed.FS
 
 func main() {
 	svc := docsvc.NewDocumentService(startupPath(os.Args[1:]))
+	preferencesSvc := docsvc.NewPreferencesService()
 
 	app := application.New(application.Options{
 		Name:        "fbm",
 		Description: "Firefox Places bookmarks-backup editor",
 		Services: []application.Service{
 			application.NewService(svc),
+			application.NewService(preferencesSvc),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),

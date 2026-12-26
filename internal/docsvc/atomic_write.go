@@ -33,13 +33,13 @@ var syncDirectory = syncDir
 // fsynced so the rename is durable. A failure before rename leaves any existing
 // target untouched and removes the temporary file. A failure after rename is
 // returned as *CommittedWriteError so callers can report the committed state
-// accurately.
+// accurately. An existing target keeps its permission bits; a new target uses
+// 0644.
 func WriteFileAtomic(path string, data []byte) (FileFingerprint, error) {
 	absPath, err := filepath.Abs(path)
 	if err != nil {
 		return FileFingerprint{}, err
 	}
-	dir := filepath.Dir(absPath)
 
 	mode := fs.FileMode(0o644)
 	if info, statErr := os.Stat(absPath); statErr == nil {
@@ -50,6 +50,29 @@ func WriteFileAtomic(path string, data []byte) (FileFingerprint, error) {
 	} else if !errors.Is(statErr, os.ErrNotExist) {
 		return FileFingerprint{}, statErr
 	}
+	return writeFileAtomicAbs(absPath, data, mode)
+}
+
+// writeFileAtomicWithMode writes data atomically with an explicit permission
+// mode regardless of any existing target's mode. Used for config files that
+// must remain private (0600).
+func writeFileAtomicWithMode(path string, data []byte, mode fs.FileMode) (FileFingerprint, error) {
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return FileFingerprint{}, err
+	}
+	if info, statErr := os.Stat(absPath); statErr == nil {
+		if info.IsDir() {
+			return FileFingerprint{}, &os.PathError{Op: "write", Path: absPath, Err: errors.New("target is a directory")}
+		}
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return FileFingerprint{}, statErr
+	}
+	return writeFileAtomicAbs(absPath, data, mode)
+}
+
+func writeFileAtomicAbs(absPath string, data []byte, mode fs.FileMode) (FileFingerprint, error) {
+	dir := filepath.Dir(absPath)
 
 	tmp, err := os.CreateTemp(dir, ".fbm-*.tmp")
 	if err != nil {
@@ -72,8 +95,10 @@ func WriteFileAtomic(path string, data []byte) (FileFingerprint, error) {
 		return FileFingerprint{}, err
 	}
 	if err := tmp.Chmod(mode); err != nil {
-		_ = tmp.Close()
-		return FileFingerprint{}, err
+		if runtime.GOOS != "windows" {
+			_ = tmp.Close()
+			return FileFingerprint{}, err
+		}
 	}
 	if err := tmp.Close(); err != nil {
 		return FileFingerprint{}, err

@@ -30,6 +30,10 @@ export interface FakeProviderDebugInfo {
   writeExternalContent(path: string, content: string): void;
   readFile(path: string): string | undefined;
   setNextSavePath(path: string | null): void;
+  /** Preferences hooks: seed before load, read stored raw string, fail next save. */
+  seedPreferences(raw: string | null): void;
+  readPreferences(): string | null;
+  failNextPreferencesSave(): void;
 }
 
 export interface FakeFileProvider extends FileProvider {
@@ -86,6 +90,12 @@ export function createFakeFileProvider(options?: { sampleContent?: string }): Fa
       ? (window as Window & { __FBM_FAKE_SAMPLE__?: string }).__FBM_FAKE_SAMPLE__
       : undefined;
   const sampleContent = options?.sampleContent ?? injectedSample ?? MINIMAL_PLACES_BACKUP_JSON;
+  const injectedPreferences =
+    typeof window !== "undefined"
+      ? (window as Window & { __FBM_FAKE_PREFERENCES__?: string }).__FBM_FAKE_PREFERENCES__
+      : undefined;
+  let preferencesRaw: string | null = injectedPreferences ?? null;
+  let failNextPreferencesSave = false;
 
   const files = new Map<string, FakeDiskEntry>();
   files.set(FAKE_SAMPLE_PATH, {
@@ -114,6 +124,15 @@ export function createFakeFileProvider(options?: { sampleContent?: string }): Fa
     },
     setNextSavePath(path) {
       nextSavePath = path;
+    },
+    seedPreferences(raw) {
+      preferencesRaw = raw;
+    },
+    readPreferences() {
+      return preferencesRaw;
+    },
+    failNextPreferencesSave() {
+      failNextPreferencesSave = true;
     },
   };
 
@@ -216,6 +235,16 @@ export function createFakeFileProvider(options?: { sampleContent?: string }): Fa
         fingerprint: await fakeFingerprint(content, mtime),
       };
       return saved;
+    },
+    async loadPreferences() {
+      return preferencesRaw ?? "";
+    },
+    async savePreferences(raw) {
+      if (failNextPreferencesSave) {
+        failNextPreferencesSave = false;
+        throw new Error("simulated preferences save failure");
+      }
+      preferencesRaw = raw;
     },
   };
 

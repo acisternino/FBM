@@ -21,4 +21,24 @@ describe("FakeFileProvider fingerprints", () => {
     );
     expect(saved?.fingerprint.size).toBe(3);
   });
+
+  it("stores, seeds and fails preferences saves through debug hooks", async () => {
+    const provider = createFakeFileProvider();
+    expect(await provider.loadPreferences()).toBe("");
+    expect(provider.debug.readPreferences()).toBeNull();
+
+    provider.debug.seedPreferences('{"seeded":true}');
+    expect(await provider.loadPreferences()).toBe('{"seeded":true}');
+    expect(provider.debug.readPreferences()).toBe('{"seeded":true}');
+
+    await provider.savePreferences("saved");
+    expect(await provider.loadPreferences()).toBe("saved");
+    expect(provider.debug.readPreferences()).toBe("saved");
+
+    provider.debug.failNextPreferencesSave();
+    await expect(provider.savePreferences("lost")).rejects.toThrow(/simulated/);
+    expect(await provider.loadPreferences()).toBe("saved");
+    await provider.savePreferences("recovered");
+    expect(await provider.loadPreferences()).toBe("recovered");
+  });
 });
