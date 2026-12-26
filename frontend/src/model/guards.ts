@@ -2,7 +2,7 @@
  * Structural guards shared by operations, selection and clipboard helpers.
  */
 import type { DocumentState, NodeId } from "./types";
-import { isBuiltinFolderGuid } from "../schema/places/kinds";
+import { isBuiltinFolderGuid, MAX_DOCUMENT_DEPTH } from "../schema/places/adapter";
 
 export function isDocumentRoot(state: DocumentState, id: NodeId): boolean {
   return id === state.rootId;
@@ -67,16 +67,64 @@ export function isStrictDescendant(
 
 export function getSubtreeIds(state: DocumentState, rootId: NodeId): NodeId[] {
   const result: NodeId[] = [];
-  const visit = (id: NodeId) => {
+  const stack: NodeId[] = [rootId];
+  while (stack.length > 0) {
+    const id = stack.pop()!;
     const node = state.nodes[id];
-    if (!node) return;
+    if (!node) continue;
     result.push(id);
-    for (const child of node.children) visit(child);
-  };
-  visit(rootId);
+    for (let i = node.children.length - 1; i >= 0; i -= 1) {
+      stack.push(node.children[i]);
+    }
+  }
   return result;
 }
 
 export function getDescendantIds(state: DocumentState, rootId: NodeId): NodeId[] {
   return getSubtreeIds(state, rootId).slice(1);
+}
+
+/** Depth of a node (document root = 0). */
+export function getNodeDepth(state: DocumentState, id: NodeId): number {
+  let depth = 0;
+  let current = state.nodes[id];
+  const seen = new Set<NodeId>();
+  while (current && current.parentId !== null) {
+    if (seen.has(current.id)) return MAX_DOCUMENT_DEPTH + 1;
+    seen.add(current.id);
+    depth += 1;
+    current = state.nodes[current.parentId];
+  }
+  return depth;
+}
+
+/** Height in edges below a node (leaf = 0). */
+export function getSubtreeHeight(state: DocumentState, id: NodeId): number {
+  const node = state.nodes[id];
+  if (!node) return 0;
+  let maxHeight = 0;
+  const stack: Array<{ id: NodeId; height: number }> = [{ id, height: 0 }];
+  const visited = new Set<NodeId>();
+  while (stack.length > 0) {
+    const item = stack.pop()!;
+    if (visited.has(item.id)) continue;
+    visited.add(item.id);
+    if (item.height > maxHeight) maxHeight = item.height;
+    const current = state.nodes[item.id];
+    if (!current) continue;
+    for (const childId of current.children) {
+      stack.push({ id: childId, height: item.height + 1 });
+    }
+  }
+  return maxHeight;
+}
+
+/** True when dropping/inserting subtrees of these heights under parentId would exceed the guard. */
+export function exceedsMaxDepthAt(
+  state: DocumentState,
+  parentId: NodeId,
+  subtreeHeights: readonly number[],
+): boolean {
+  const parentDepth = parentId === state.rootId ? 0 : getNodeDepth(state, parentId);
+  return subtreeHeights.some((height) => parentDepth + 1 + height > MAX_DOCUMENT_DEPTH);
 }

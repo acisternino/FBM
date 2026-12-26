@@ -3,6 +3,8 @@
  * as plain data and for JSON Pointer formatting.
  */
 
+import { MAX_JSON_NESTING } from "./limits";
+
 export function hasOwn(obj: object, key: PropertyKey): boolean {
   return Object.prototype.hasOwnProperty.call(obj, key);
 }
@@ -24,19 +26,26 @@ export function deleteOwn(obj: object, key: string): void {
   delete (obj as Record<string, unknown>)[key];
 }
 
-/** Deep-clones JSON-compatible data without triggering prototype setters. */
-export function cloneJsonValue<T>(value: T): T {
+function cloneValue<T>(value: T, depth: number): T {
+  if (depth > MAX_JSON_NESTING) {
+    throw new Error(`JSON nesting exceeds the maximum supported depth of ${MAX_JSON_NESTING}.`);
+  }
   if (Array.isArray(value)) {
-    return value.map((item) => cloneJsonValue(item)) as unknown as T;
+    return value.map((item) => cloneValue(item, depth + 1)) as unknown as T;
   }
   if (isRecord(value)) {
     const out: Record<string, unknown> = {};
     for (const key of Object.keys(value)) {
-      setOwn(out, key, cloneJsonValue(value[key]));
+      setOwn(out, key, cloneValue(value[key], depth + 1));
     }
     return out as T;
   }
   return value;
+}
+
+/** Deep-clones JSON-compatible data without triggering prototype setters. */
+export function cloneJsonValue<T>(value: T): T {
+  return cloneValue(value, 0);
 }
 
 export function escapeJsonPointerSegment(segment: string): string {

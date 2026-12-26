@@ -4,6 +4,8 @@ import { loadPlacesBackup } from "../schema/places/adapter";
 import { createOperationEnv } from "../schema/places/identity";
 import { rewritePlaceUri } from "../schema/places/references";
 import {
+  createValidPlacesDoc,
+  findChild,
   makeBookmark,
   makeFolder,
   makeSeparator,
@@ -16,6 +18,7 @@ import {
   moveNodes,
   snapshotSubtrees,
 } from "./operations";
+import { resolveDrop } from "./dnd";
 
 function makeOpsDoc(): DocumentState {
   const bA = makeBookmark({
@@ -551,4 +554,116 @@ describe("rewritePlaceUri", () => {
     );
     expect(rewritePlaceUri("place:?parent=aaaaaaaaaaaa", map)).toBe("place:?parent=bbbbbbbbbbbb");
   });
+
+describe("depth and numeric-id guards", () => {
+  function deepState() {
+    const doc = createValidPlacesDoc();
+    const menu = findChild(doc, "menu________")!;
+    const chain: Record<string, unknown>[] = [];
+    for (let i = 1; i <= 62; i += 1) {
+      chain.push(
+        makeFolder({
+          guid: `f${String(i).padStart(11, "0")}`,
+          title: `Chain ${i}`,
+          index: i === 1 ? 0 : 0,
+          id: 2000 + i,
+          children:
+            i === 62
+              ? [
+                  makeBookmark({
+                    guid: "leaf00000001",
+                    title: "Leaf",
+                    uri: "https://example.com/leaf",
+                    index: 0,
+                    id: 3001,
+                  }),
+                ]
+              : [],
+        }),
+      );
+    }
+    for (let i = 0; i < 61; i += 1) {
+      chain[i].children = [chain[i + 1]];
+    }
+    const extraFolder = makeFolder({
+      guid: "extraFolder1",
+      title: "Extra Folder",
+      index: 1,
+      id: 3100,
+      children: [
+        makeBookmark({
+          guid: "extraLeaf111",
+          title: "Extra Leaf",
+          uri: "https://example.com/el",
+          index: 0,
+          id: 3101,
+        }),
+      ],
+    });
+    const extraBookmark = makeBookmark({
+      guid: "extraBkmk111",
+      title: "Extra Bookmark",
+      uri: "https://example.com/eb",
+      index: 2,
+      id: 3102,
+    });
+    menu.children = [chain[0], extraFolder, extraBookmark];
+    const loaded = loadPlacesBackup(JSON.stringify(doc));
+    if (loaded.status !== "ok") {
+      throw new Error(`deep fixture invalid: ${loaded.status}`);
+    }
+    return loaded.document;
+  }
+
+  it("allows depth 64 and rejects moves/copies/drops that would exceed 64", () => {
+    const state = deepState();
+    const env = makeEnv(state);
+    const deepest = "f00000000062";
+    const leafMove = moveNodes(state, ["extraBkmk111"], deepest, 1, env);
+    expect(leafMove.ok).toBe(true); // new depth exactly 64
+
+    const moveTooDeep = moveNodes(state, ["extraFolder1"], deepest, 1, env);
+    expect(moveTooDeep.ok).toBe(false);
+    expect(moveTooDeep.error).toMatch(/maximum tree depth of 64/);
+    expect(moveTooDeep.state).toBe(state);
+
+    const copyTooDeep = copyNodes(state, ["extraFolder1"], deepest, 1, env);
+    expect(copyTooDeep.ok).toBe(false);
+    expect(copyTooDeep.error).toMatch(/maximum tree depth of 64/);
+    expect(copyTooDeep.state).toBe(state);
+
+    const dropTooDeep = applyDrop(
+      state,
+      "move",
+      ["extraFolder1"],
+      { zone: "into", targetId: deepest },
+      env,
+    );
+    expect(dropTooDeep.ok).toBe(false);
+    expect(dropTooDeep.error).toMatch(/maximum tree depth of 64/);
+    expect(resolveDrop("copy", ["extraFolder1"], { zone: "into", targetId: deepest }, state).ok).toBe(
+      false,
+    );
+  });
+
+  it("fails a multi-node copy unchanged when numeric ids would exceed safe range", () => {
+    const state = makeOpsDoc();
+    const atLimit = { ...state, nextId: Number.MAX_SAFE_INTEGER };
+    const folderCopy = copyNodes(
+      atLimit,
+      ["folderAaaaaa"], // 3 nodes -> needs 3 ids
+      "unfiled_____",
+      1,
+      makeEnv(atLimit),
+    );
+    expect(folderCopy.ok).toBe(false);
+    expect(folderCopy.error).toMatch(/fresh identities/i);
+    expect(folderCopy.state).toBe(atLimit);
+
+    const overLimit = { ...state, nextId: Number.MAX_SAFE_INTEGER + 1 };
+    const failed = copyNodes(overLimit, ["bookmark1111"], "unfiled_____", 1, makeEnv(overLimit));
+    expect(failed.ok).toBe(false);
+    expect(failed.state).toBe(overLimit);
+  });
 });
+})

@@ -4,9 +4,16 @@
  * is returned, and validation is re-run. Nothing is silently rewritten.
  */
 import type { OperationEnv, RepairOffer, ValidationReport } from "../../model/types";
-import { BUILTIN_GUID_TO_MARKER, expectedTypeCode, getKindFromObject } from "./kinds";
+import {
+  BUILTIN_GUID_TO_MARKER,
+  expectedTypeCode,
+  getKindFromObject,
+  isBuiltinFolderGuid,
+  isBuiltinGuid,
+  isBuiltinMarker,
+} from "./kinds";
 import { GUID_RE, parseTagCsv } from "./fields";
-import { parseRaw, type OccId, type RawDocument } from "./raw";
+import { parseRaw, type OccId, type RawDocument, type RawOccurrence } from "./raw";
 import { validateRaw } from "./validate";
 import {
   cloneJsonValue,
@@ -85,21 +92,30 @@ function allocateFreshId(
   env: OperationEnv,
   taken: Set<number>,
   highWater: number,
-): number {
+): number | null {
+  if (!Number.isSafeInteger(highWater) || highWater < 1) return null;
   let next = highWater;
   for (let attempt = 0; attempt < 10000; attempt += 1) {
-    const candidate = env.allocId();
+    let candidate: number;
+    try {
+      candidate = env.allocId();
+    } catch {
+      break;
+    }
     if (!Number.isSafeInteger(candidate) || candidate < 1) {
       if (attempt > 200) break;
       continue;
     }
     if (candidate >= next && !taken.has(candidate)) {
       taken.add(candidate);
-      next = candidate + 1;
       return candidate;
     }
   }
-  while (taken.has(next)) next += 1;
+  while (taken.has(next)) {
+    if (next >= Number.MAX_SAFE_INTEGER) return null;
+    next += 1;
+  }
+  if (!Number.isSafeInteger(next)) return null;
   taken.add(next);
   return next;
 }
@@ -126,8 +142,19 @@ export function applyRepair(
     case "regenerate-duplicate-guid": {
       const target = targetObject(raw, rootClone, offer.occId);
       if (!target) throw new Error(`Repair target occurrence ${offer.occId ?? "?"} not found.`);
-      const guid = allocateFreshGuid(env, takenGuids(raw));
-      setOwn(target, "guid", guid);
+      const taken = takenGuids(raw);
+      const fixedGuid = offer.params?.fixedGuid;
+      if (offer.kind === "synthesize-missing-guid" && typeof fixedGuid === "string") {
+        if (!GUID_RE.test(fixedGuid)) throw new Error("Invalid fixed built-in guid in repair offer.");
+        if (taken.has(fixedGuid)) {
+          throw new Error(`Built-in guid ${JSON.stringify(fixedGuid)} already exists; cannot restore unambiguously.`);
+        }
+        taken.add(fixedGuid);
+        setOwn(target, "guid", fixedGuid);
+      } else {
+        const guid = allocateFreshGuid(env, taken);
+        setOwn(target, "guid", guid);
+      }
       break;
     }
 
@@ -137,6 +164,7 @@ export function applyRepair(
       if (!target) throw new Error(`Repair target occurrence ${offer.occId ?? "?"} not found.`);
       const { taken, highWater } = takenIds(raw);
       const id = allocateFreshId(env, taken, highWater);
+      if (id === null) throw new Error("No safe numeric id remaining for repair.");
       setOwn(target, "id", id);
       break;
     }
@@ -158,7 +186,9 @@ export function applyRepair(
       const expected =
         (guid ? BUILTIN_GUID_TO_MARKER[guid] : undefined) ??
         (typeof offer.params?.expectedRoot === "string" ? offer.params.expectedRoot : undefined);
-      if (!expected) throw new Error("No built-in root marker exists for this guid.");
+      if (!expected || !isBuiltinMarker(expected)) {
+        throw new Error("No built-in root marker exists for this guid.");
+      }
       setOwn(target, "root", expected);
       break;
     }
@@ -252,6 +282,22 @@ export function applyRepair(
  * Targeted repair-mode field edit: sets/deletes title, uri or tags on one raw
  * occurrence. The edit is not trusted—validation runs afterward.
  */
+function isLockedOccurrence(raw: RawDocument, occurrence: RawOccurrence): boolean {
+  if (occurrence.occId === raw.rootOccId) return true;
+  const object = occurrence.object;
+  if (typeof object.guid === "string" && isBuiltinGuid(object.guid)) return true;
+  let current: RawOccurrence | undefined = occurrence;
+  while (current) {
+    if (current.parentOccId === raw.rootOccId) {
+      const guid = typeof current.object.guid === "string" ? current.object.guid : undefined;
+      return !(guid !== undefined && isBuiltinFolderGuid(guid));
+    }
+    if (current.parentOccId === null) return true;
+    current = raw.occurrences[current.parentOccId];
+  }
+  return true;
+}
+
 export function applyRawFieldEdit(
   raw: RawDocument,
   occId: OccId,
@@ -262,6 +308,17 @@ export function applyRawFieldEdit(
   if (!occurrence) throw new Error(`Occurrence ${occId} not found.`);
   if (field !== "title" && field !== "uri" && field !== "tags") {
     throw new Error(`Field "${String(field)}" is not a targeted repair field.`);
+  }
+  if (isLockedOccurrence(raw, occurrence)) {
+    throw new Error("This node is read-only (built-in/locked root node).");
+  }
+  const kind = getKindFromObject(occurrence.object);
+  if (kind === "opaque") throw new Error("Opaque node fields are read-only.");
+  if (field === "title" && kind === "separator") {
+    throw new Error("Separator titles are read-only.");
+  }
+  if ((field === "uri" || field === "tags") && kind !== "bookmark") {
+    throw new Error(`Field "${field}" is only editable on bookmarks.`);
   }
   const rootClone = cloneJsonValue(raw.root);
   const target = objectAtPointer(rootClone, occurrence.path);

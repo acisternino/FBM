@@ -13,11 +13,10 @@ const GUID_LENGTH = 12;
 function randomGuidCandidate(): string {
   const bytes = new Uint8Array(GUID_LENGTH);
   const cryptoApi = globalThis.crypto;
-  if (cryptoApi && typeof cryptoApi.getRandomValues === "function") {
-    cryptoApi.getRandomValues(bytes);
-  } else {
-    for (let i = 0; i < GUID_LENGTH; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  if (!cryptoApi || typeof cryptoApi.getRandomValues !== "function") {
+    throw new Error("Secure random source unavailable (crypto.getRandomValues).");
   }
+  cryptoApi.getRandomValues(bytes);
   let out = "";
   for (let i = 0; i < GUID_LENGTH; i += 1) {
     out += GUID_ALPHABET[bytes[i] & 63];
@@ -36,8 +35,14 @@ export function newGuid(taken?: ReadonlySet<string>): string {
 
 /** Monotonic high-water allocator: gaps are never reused. */
 export function createIdAllocator(start: number): () => number {
-  let next = Number.isSafeInteger(start) && start >= 1 ? start : 1;
+  let next =
+    typeof start === "number" && Number.isFinite(start) && start >= 1
+      ? Math.trunc(start)
+      : 1;
   return () => {
+    if (!Number.isSafeInteger(next) || next < 1) {
+      throw new Error("Numeric id space exhausted.");
+    }
     const id = next;
     next += 1;
     return id;

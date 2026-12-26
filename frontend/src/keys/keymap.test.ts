@@ -129,6 +129,19 @@ describe("resolveKeyCommand", () => {
     expect(resolveKeyCommand(key(" "), context)).toBeNull();
   });
 
+  it("rejects unassigned combined modifier combinations", () => {
+    expect(
+      resolveKeyCommand(key("ArrowDown", { ctrlKey: true, altKey: true }), pc),
+    ).toBeNull();
+    expect(
+      resolveKeyCommand(key("ArrowDown", { metaKey: true, altKey: true }), mac),
+    ).toBeNull();
+    expect(
+      resolveKeyCommand(key("ArrowDown", { altKey: true, shiftKey: true }), pc),
+    ).toBeNull();
+    expect(resolveKeyCommand(key("z", { ctrlKey: true, altKey: true }), pc)).toBeNull();
+  });
+
   it("returns null for unmapped keys", () => {
     expect(resolveKeyCommand(key("q", { ctrlKey: true }), pc)).toBeNull();
     expect(resolveKeyCommand(key("F5"), pc)).toBeNull();

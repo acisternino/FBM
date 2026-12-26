@@ -86,10 +86,14 @@ export interface TagCsvParseResult {
   isNonCanonical: boolean;
 }
 
+export function tagCodePointLength(tag: string): number {
+  return Array.from(tag).length;
+}
+
 export function parseTagCsv(raw: string): TagCsvParseResult {
   const tokens = raw.split(",").map((t) => t.trim());
   const hasEmptyToken = tokens.some((t) => t.length === 0);
-  const hasTooLongTag = tokens.some((t) => t.length > TAG_MAX_LENGTH);
+  const hasTooLongTag = tokens.some((t) => tagCodePointLength(t) > TAG_MAX_LENGTH);
   const nonEmpty = tokens.filter((t) => t.length > 0);
   const unique = Array.from(new Set(nonEmpty));
   const hasDuplicates = unique.length !== nonEmpty.length;
@@ -129,7 +133,7 @@ export function canonicalizeTagList(input: readonly string[]): CanonicalTagListR
     if (tag.includes(",")) {
       return { ok: false, error: "Tags cannot contain commas.", tags: [], canonical: "" };
     }
-    if (Array.from(tag).length > TAG_MAX_LENGTH) {
+    if (tagCodePointLength(tag) > TAG_MAX_LENGTH) {
       return {
         ok: false,
         error: `Tags must be at most ${TAG_MAX_LENGTH} characters long.`,
@@ -316,13 +320,10 @@ export interface FieldDescriptor {
  */
 export function getFieldDescriptors(
   kind: Kind,
-  rawOrOptions?: Record<string, unknown> | { isBuiltinRoot?: boolean; raw?: Record<string, unknown> },
+  rawInput: Record<string, unknown> = {},
+  options: { isBuiltinRoot?: boolean } = {},
 ): FieldDescriptor[] {
-  const options =
-    isRecord(rawOrOptions) && (hasOwn(rawOrOptions, "isBuiltinRoot") || hasOwn(rawOrOptions, "raw"))
-      ? (rawOrOptions as { isBuiltinRoot?: boolean; raw?: Record<string, unknown> })
-      : { raw: rawOrOptions as Record<string, unknown> | undefined };
-  const raw = options.raw ?? {};
+  const raw = rawInput;
   const builtinLabel = friendlyLabelForMarker(raw.root);
   const isBuiltinRoot = options.isBuiltinRoot ?? Boolean(builtinLabel);
   const descriptors: FieldDescriptor[] = [];

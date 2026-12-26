@@ -12,19 +12,28 @@ import type {
 } from "./types";
 import {
   BUILTIN_FOLDER_ROOTS,
-  friendlyLabelForMarker,
   getKindFromObject,
-} from "../schema/places/kinds";
-import {
+  getDisplayName,
+  getEditableFieldValue,
+  getNumericId,
   GUID_RE,
   touchNodeRaw,
   validateFieldEdit,
   withRawField,
   withoutRawField,
-} from "../schema/places/fields";
-import { cloneJsonValue, hasOwn, setOwn } from "../schema/places/safe";
-import { rewriteCopiedReferences } from "../schema/places/references";
-import { isDescendant, isExtraRootSubtree, isLockedForMutation } from "./guards";
+  cloneJsonValue,
+  hasOwn,
+  setOwn,
+  rewriteCopiedReferences,
+  MAX_DOCUMENT_DEPTH,
+} from "../schema/places/adapter";
+import {
+  exceedsMaxDepthAt,
+  getSubtreeHeight,
+  isDescendant,
+  isExtraRootSubtree,
+  isLockedForMutation,
+} from "./guards";
 import { payloadSelection } from "./selection";
 import { resolveDrop, type DropMode, type DropTarget } from "./dnd";
 
@@ -118,6 +127,19 @@ interface TempCopy {
   children: TempCopy[];
 }
 
+function copiedTreeHeight(tree: CopiedTreeNode): number {
+  let max = 0;
+  const stack: Array<{ node: CopiedTreeNode; height: number }> = [{ node: tree, height: 0 }];
+  while (stack.length > 0) {
+    const item = stack.pop()!;
+    if (item.height > max) max = item.height;
+    for (const child of item.node.children) {
+      stack.push({ node: child, height: item.height + 1 });
+    }
+  }
+  return max;
+}
+
 /**
  * Materializes copied subtrees into a state at `insertIndex` of `parentId`,
  * assigning fresh guids/ids/timestamps, dropping `root`, deep-cloning unknown
@@ -143,13 +165,21 @@ export function insertCopiedTrees(
     }
   }
 
+  const copiedHeights = trees.map((tree) => copiedTreeHeight(tree));
+  if (exceedsMaxDepthAt(state, parentId, copiedHeights)) {
+    return failure(
+      state,
+      `Copy would exceed the maximum tree depth of ${MAX_DOCUMENT_DEPTH}.`,
+    );
+  }
+
   const takenGuids = new Set<string>();
   for (const id of Object.keys(state.nodes)) takenGuids.add(id);
 
   const takenIds = new Set<number>();
   for (const node of Object.values(state.nodes)) {
-    const id = node.raw.id;
-    if (typeof id === "number" && Number.isSafeInteger(id) && id >= 1) takenIds.add(id);
+    const id = getNumericId(node);
+    if (id !== null) takenIds.add(id);
   }
 
   let nextHighWater = state.nextId;
@@ -168,9 +198,15 @@ export function insertCopiedTrees(
     return null;
   };
 
-  const takeId = (): number => {
+  const takeId = (): number | null => {
+    if (!Number.isSafeInteger(nextHighWater) || nextHighWater < 1) return null;
     for (let attempt = 0; attempt < 500; attempt += 1) {
-      const candidate = env.allocId();
+      let candidate: number;
+      try {
+        candidate = env.allocId();
+      } catch {
+        return null;
+      }
       if (
         Number.isSafeInteger(candidate) &&
         candidate >= 1 &&
@@ -183,7 +219,11 @@ export function insertCopiedTrees(
       }
     }
     let fallback = nextHighWater;
-    while (takenIds.has(fallback)) fallback += 1;
+    while (takenIds.has(fallback)) {
+      if (fallback >= Number.MAX_SAFE_INTEGER) return null;
+      fallback += 1;
+    }
+    if (!Number.isSafeInteger(fallback)) return null;
     takenIds.add(fallback);
     nextHighWater = fallback + 1;
     return fallback;
@@ -200,6 +240,10 @@ export function insertCopiedTrees(
       return null;
     }
     const newNumericId = takeId();
+    if (newNumericId === null) {
+      allocationFailed = true;
+      return null;
+    }
     let raw = cloneRawDeep(tree.raw);
     raw = withRawField(raw, "guid", newId);
     raw = withRawField(raw, "id", newNumericId);
@@ -301,6 +345,13 @@ export function copyNodes(
     }
   }
 
+  if (exceedsMaxDepthAt(state, parentId, payload.ids.map((id) => getSubtreeHeight(state, id)))) {
+    return failure(
+      state,
+      `Copy would exceed the maximum tree depth of ${MAX_DOCUMENT_DEPTH}.`,
+    );
+  }
+
   const trees = snapshotSubtrees(state, payload.ids);
   return insertCopiedTrees(state, trees, parentId, insertIndex, env);
 }
@@ -331,6 +382,13 @@ export function moveNodes(
     }
   }
 
+  if (exceedsMaxDepthAt(state, parentId, ids.map((id) => getSubtreeHeight(state, id)))) {
+    return failure(
+      state,
+      `Move would exceed the maximum tree depth of ${MAX_DOCUMENT_DEPTH}.`,
+    );
+  }
+
   const idSet = new Set(ids);
 
   // D14 mutation guard: never move the last direct child out of a built-in root.
@@ -340,7 +398,7 @@ export function moveNodes(
     if (!rootNode.children.some((childId) => idSet.has(childId))) continue;
     const remaining = rootNode.children.filter((childId) => !idSet.has(childId));
     if (remaining.length === 0 && parentId !== builtin.guid) {
-      const label = friendlyLabelForMarker(rootNode.raw.root) ?? builtin.label;
+      const label = getDisplayName(rootNode) || builtin.label;
       return failure(state, `Cannot empty the built-in root "${label}".`);
     }
   }
@@ -449,7 +507,7 @@ export function editNode(
     const check = validateFieldEdit(node.kind, "title", patch.title);
     if (!check.ok) return failure(state, check.error ?? "Invalid title.");
     if (check.warning) warnings.push(check.warning);
-    if (node.raw.title !== check.normalized) {
+    if (getEditableFieldValue(node, "title") !== check.normalized) {
       newRaw = withRawField(newRaw, "title", check.normalized);
       changed = true;
     }
@@ -459,7 +517,7 @@ export function editNode(
     const check = validateFieldEdit(node.kind, "uri", patch.uri);
     if (!check.ok) return failure(state, check.error ?? "Invalid URI.");
     if (check.warning) warnings.push(check.warning);
-    if (node.raw.uri !== check.normalized) {
+    if (getEditableFieldValue(node, "uri") !== check.normalized) {
       newRaw = withRawField(newRaw, "uri", check.normalized);
       changed = true;
     }
@@ -474,7 +532,7 @@ export function editNode(
         newRaw = withoutRawField(newRaw, "tags");
         changed = true;
       }
-    } else if (node.raw.tags !== check.normalized) {
+    } else if (getEditableFieldValue(node, "tags") !== check.normalized) {
       newRaw = withRawField(newRaw, "tags", check.normalized);
       changed = true;
     }

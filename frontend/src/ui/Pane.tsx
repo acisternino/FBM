@@ -5,6 +5,7 @@ import { getVisibleRowEntries } from "../model/selection";
 import { isMacPlatform } from "../keys/platform";
 import { useAppStore, useAppStoreApi } from "./AppStoreContext";
 import { TreeRow } from "./TreeRow";
+import { isVirtualizationEnabled } from "./virtualization";
 
 export function Pane({ paneId }: { paneId: PaneId }) {
   const store = useAppStoreApi();
@@ -34,17 +35,25 @@ export function Pane({ paneId }: { paneId: PaneId }) {
   const ROW_HEIGHT = 24;
   const OVERSCAN = 10;
   const [viewport, setViewport] = useState({ scrollTop: 0, height: 600 });
-  const startIndex = Math.min(
-    rows.length,
-    Math.max(0, Math.floor(viewport.scrollTop / ROW_HEIGHT) - OVERSCAN),
-  );
-  const endIndex = Math.min(
-    rows.length,
-    Math.ceil((viewport.scrollTop + viewport.height) / ROW_HEIGHT) + OVERSCAN,
-  );
+  const virtualization = isVirtualizationEnabled();
+  const startIndex = virtualization
+    ? Math.min(
+        rows.length,
+        Math.max(0, Math.floor(viewport.scrollTop / ROW_HEIGHT) - OVERSCAN),
+      )
+    : 0;
+  const endIndex = virtualization
+    ? Math.min(
+        rows.length,
+        Math.ceil((viewport.scrollTop + viewport.height) / ROW_HEIGHT) + OVERSCAN,
+      )
+    : rows.length;
   const renderedRows = rows.slice(startIndex, endIndex);
   const topSpacerHeight = startIndex * ROW_HEIGHT;
   const bottomSpacerHeight = (rows.length - endIndex) * ROW_HEIGHT;
+  const renderedCursorId = renderedRows.some((row) => row.id === paneState.cursorId)
+    ? paneState.cursorId
+    : null;
 
   useEffect(() => {
     if (!doc) return;
@@ -162,7 +171,7 @@ export function Pane({ paneId }: { paneId: PaneId }) {
             aria-label={`${paneId === "left" ? "Left" : "Right"} tree`}
             aria-multiselectable="true"
             aria-activedescendant={
-              paneState.cursorId ? `tree-row-${paneId}-${paneState.cursorId}` : undefined
+              renderedCursorId ? `tree-row-${paneId}-${renderedCursorId}` : undefined
             }
             data-pane-tree={paneId}
             tabIndex={0}

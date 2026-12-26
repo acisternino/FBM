@@ -17,7 +17,11 @@ export interface PaneFocus {
 
 export interface ViewFocus {
   activePane?: "left" | "right";
-  panes: { left: PaneFocus; right: PaneFocus };
+  /** Only panes modified by the command need to be included. */
+  panes: {
+    left?: PaneFocus;
+    right?: PaneFocus;
+  };
 }
 
 interface DocumentSnapshot {

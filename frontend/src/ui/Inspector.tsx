@@ -1,19 +1,12 @@
 import { useEffect, useMemo, useRef } from "react";
 import type { DocNode } from "../model/types";
 import { getCommandTargets } from "../model/selection";
-import { getDisplayName, getFieldDescriptors } from "../schema/places/adapter";
-import { KNOWN_FIELD_SET } from "../schema/places/fields";
+import {
+  describeNodeForInspector,
+  type InspectorNodeView,
+} from "../schema/places/adapter";
 import { useAppStore, useAppStoreApi } from "./AppStoreContext";
 import { PanelCollapseIcon, PanelExpandIcon } from "./icons";
-
-function formatMicros(value: unknown): { local: string; raw: string } {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    return { local: String(value ?? "—"), raw: String(value ?? "missing") };
-  }
-  const date = new Date(value / 1000);
-  const local = Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
-  return { local, raw: `${value} µs` };
-}
 
 function prettyValue(value: unknown): string {
   try {
@@ -24,54 +17,23 @@ function prettyValue(value: unknown): string {
   }
 }
 
-function kindLabel(node: DocNode): string {
-  if (node.kind === "bookmark") return "Bookmark";
-  if (node.kind === "folder") return "Folder";
-  if (node.kind === "separator") return "Separator";
-  return "Unknown (read-only)";
-}
-
 function SingleNodeInspector({
   node,
+  view,
   titleInputRef,
 }: {
   node: DocNode;
+  view: InspectorNodeView;
   titleInputRef: React.RefObject<HTMLInputElement>;
 }) {
-  const raw = node.raw;
-  const builtinLabel = raw.root ? getDisplayName(node) : null;
-  const displayName = getDisplayName(node);
-  const descriptors = useMemo(() => getFieldDescriptors(node.kind, raw), [node.kind, raw]);
-  const titleDescriptor = descriptors.find((d) => d.key === "title");
-  const uriDescriptor = descriptors.find((d) => d.key === "uri");
-  const tagsDescriptor = descriptors.find((d) => d.key === "tags");
-
-  const titleValue =
-    builtinLabel !== null ? displayName : typeof raw.title === "string" ? raw.title : "";
-  const uriValue = typeof raw.uri === "string" ? raw.uri : "";
-  const tagsValue = typeof raw.tags === "string" ? raw.tags : "";
-  const added = formatMicros(raw.dateAdded);
-  const modified = formatMicros(raw.lastModified);
-
-  const extras = useMemo(() => {
-    const result: Array<{ key: string; value: unknown }> = [];
-    if (node.kind === "bookmark" && Object.prototype.hasOwnProperty.call(raw, "iconUri")) {
-      result.push({ key: "iconUri", value: raw.iconUri });
-    }
-    for (const key of Object.keys(raw)) {
-      if (!KNOWN_FIELD_SET.has(key)) result.push({ key, value: raw[key] });
-    }
-    return result;
-  }, [node.kind, raw]);
-
   return (
     <form className="property-form" onSubmit={(event) => event.preventDefault()}>
       <div className="inspector-kind-row">
-        <span className={`kind-badge kind-${node.kind}`}>{kindLabel(node)}</span>
+        <span className={`kind-badge kind-${node.kind}`}>{view.kindLabel}</span>
       </div>
 
       <label className="field">
-        <span className="field-label">{titleDescriptor?.label ?? "Title"}</span>
+        <span className="field-label">{view.titleLabel}</span>
         <input
           ref={titleInputRef}
           className="field-input"
@@ -80,68 +42,66 @@ function SingleNodeInspector({
           type="text"
           readOnly
           aria-readonly="true"
-          value={titleValue}
+          value={view.titleValue}
           placeholder={node.kind === "separator" ? "Separator title is empty" : undefined}
         />
-        {titleDescriptor?.note && <span className="field-note">{titleDescriptor.note}</span>}
-        {node.kind === "separator" && (
-          <span className="field-note">Separator titles are read-only and must be empty.</span>
-        )}
+        {view.titleNote && <span className="field-note">{view.titleNote}</span>}
       </label>
 
-      {node.kind === "bookmark" && (
-        <>
-          <label className="field">
-            <span className="field-label">{uriDescriptor?.label ?? "URI"}</span>
-            <input
-              className="field-input mono"
-              data-testid="inspector-uri"
-              aria-label="URI"
-              type="text"
-              readOnly
-              aria-readonly="true"
-              value={uriValue}
-            />
-            {uriDescriptor?.note && <span className="field-note">{uriDescriptor.note}</span>}
-          </label>
-          <label className="field">
-            <span className="field-label">{tagsDescriptor?.label ?? "Tags"}</span>
-            <input
-              className="field-input"
-              data-testid="inspector-tags"
-              aria-label="Tags"
-              type="text"
-              readOnly
-              aria-readonly="true"
-              value={tagsValue}
-              placeholder="No tags"
-            />
-          </label>
-        </>
+      {view.uri && (
+        <label className="field">
+          <span className="field-label">URI</span>
+          <input
+            className="field-input mono"
+            data-testid="inspector-uri"
+            aria-label="URI"
+            type="text"
+            readOnly
+            aria-readonly="true"
+            value={view.uri.value}
+          />
+          {view.uri.note && <span className="field-note">{view.uri.note}</span>}
+        </label>
+      )}
+
+      {view.tags && (
+        <label className="field">
+          <span className="field-label">Tags</span>
+          <input
+            className="field-input"
+            data-testid="inspector-tags"
+            aria-label="Tags"
+            type="text"
+            readOnly
+            aria-readonly="true"
+            value={view.tags.value}
+            placeholder="No tags"
+          />
+        </label>
       )}
 
       <dl className="managed-fields">
         <dt>Type</dt>
-        <dd data-testid="inspector-type">{kindLabel(node)}</dd>
+        <dd data-testid="inspector-type">{view.kindLabel}</dd>
         <dt>Added</dt>
         <dd>
-          <time title={added.raw} data-testid="inspector-date-added">
-            {added.local}
+          <time title={view.added.raw} data-testid="inspector-date-added">
+            {view.added.local}
           </time>
         </dd>
         <dt>Modified</dt>
         <dd>
-          <time title={modified.raw} data-testid="inspector-last-modified">
-            {modified.local}
+          <time title={view.modified.raw} data-testid="inspector-last-modified">
+            {view.modified.local}
           </time>
         </dd>
-        {builtinLabel !== null && (
+        {view.showRoot && (
           <>
             <dt>Root</dt>
-            <dd>Built-in root: {builtinLabel}</dd>
+            <dd>Built-in root: {view.rootLabel}</dd>
           </>
         )}
-        {node.kind === "folder" && node.children.length === 0 && (
+        {view.emptyFolder && (
           <>
             <dt>Children</dt>
             <dd className="field-note">empty folder</dd>
@@ -153,19 +113,19 @@ function SingleNodeInspector({
         <summary>Advanced</summary>
         <dl className="managed-fields mono">
           <dt>guid</dt>
-          <dd className="selectable">{String(raw.guid ?? "")}</dd>
+          <dd className="selectable">{view.advanced.guid}</dd>
           <dt>id</dt>
-          <dd className="selectable">{String(raw.id ?? "")}</dd>
+          <dd className="selectable">{view.advanced.id}</dd>
           <dt>index</dt>
-          <dd className="selectable">{String(raw.index ?? "")}</dd>
+          <dd className="selectable">{view.advanced.index}</dd>
         </dl>
       </details>
 
-      {extras.length > 0 && (
+      {view.extras.length > 0 && (
         <details className="inspector-section" data-testid="inspector-extra-fields">
-          <summary>Extra fields (preserved) · {extras.length}</summary>
+          <summary>Extra fields (preserved) · {view.extras.length}</summary>
           <div className="extra-fields">
-            {extras.map(({ key, value }) => (
+            {view.extras.map(({ key, value }) => (
               <div className="extra-field" key={key}>
                 <code className="extra-field-key">{key}</code>
                 <pre className="extra-field-value">{prettyValue(value)}</pre>
@@ -196,6 +156,10 @@ export function Inspector() {
     doc && targets?.inspector === "single" && targets.editNodeId
       ? doc.nodes[targets.editNodeId] ?? null
       : null;
+  const nodeView = useMemo(
+    () => (selectedNode ? describeNodeForInspector(selectedNode) : null),
+    [selectedNode],
+  );
 
   useEffect(() => {
     if (!inspectorOpen || !selectedNode) return;
@@ -241,8 +205,12 @@ export function Inspector() {
             <p className="inspector-multi" data-testid="inspector-multi">
               {targets.selectedCount} items selected
             </p>
-          ) : selectedNode ? (
-            <SingleNodeInspector node={selectedNode} titleInputRef={titleInputRef} />
+          ) : selectedNode && nodeView ? (
+            <SingleNodeInspector
+              node={selectedNode}
+              view={nodeView}
+              titleInputRef={titleInputRef}
+            />
           ) : (
             <p className="inspector-hint">Select a single item to edit</p>
           )}

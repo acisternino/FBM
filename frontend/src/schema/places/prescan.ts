@@ -4,8 +4,9 @@
  * ±(2^53−1) / non-finite values. Single pass, linear in input size.
  */
 import { joinJsonPointer } from "./safe";
+import { MAX_JSON_NESTING } from "./limits";
 
-export type PrescanFindingCode = "duplicate-key" | "unsafe-integer" | "non-finite";
+export type PrescanFindingCode = "duplicate-key" | "unsafe-integer" | "non-finite" | "depth-limit";
 
 export interface PrescanFinding {
   code: PrescanFindingCode;
@@ -34,6 +35,7 @@ class PrescanScanner {
   private i = 0;
   private line = 1;
   private column = 1;
+  private aborted = false;
   private readonly findings: PrescanFinding[] = [];
 
   constructor(text: string) {
@@ -78,6 +80,18 @@ class PrescanScanner {
   }
 
   private scanValue(pointer: string, depth: number): void {
+    if (this.aborted) return;
+    if (depth > MAX_JSON_NESTING) {
+      this.findings.push({
+        code: "depth-limit",
+        message: `JSON nesting exceeds the maximum supported depth of ${MAX_JSON_NESTING} at ${pointer || "/"} (line ${this.line}, column ${this.column})`,
+        path: pointer,
+        line: this.line,
+        column: this.column,
+      });
+      this.aborted = true;
+      return;
+    }
     this.skipWhitespace();
     if (this.i >= this.length) return;
     const ch = this.peek();
@@ -111,7 +125,7 @@ class PrescanScanner {
       return;
     }
 
-    while (this.i < this.length) {
+    while (this.i < this.length && !this.aborted) {
       this.skipWhitespace();
       if (this.peek() !== '"') {
         // Malformed object; JSON.parse will report syntax.
@@ -147,6 +161,7 @@ class PrescanScanner {
       }
       this.skipWhitespace();
       this.scanValue(keyPointer, depth);
+      if (this.aborted) return;
       this.skipWhitespace();
 
       const next = this.peek();
@@ -177,7 +192,7 @@ class PrescanScanner {
       return;
     }
     let index = 0;
-    while (this.i < this.length) {
+    while (this.i < this.length && !this.aborted) {
       this.skipWhitespace();
       if (this.peek() === "]") {
         this.advance();
@@ -185,6 +200,7 @@ class PrescanScanner {
       }
       if (this.peek() === "") return;
       this.scanValue(joinJsonPointer(pointer, String(index)), depth);
+      if (this.aborted) return;
       index += 1;
       this.skipWhitespace();
       const next = this.peek();
@@ -275,10 +291,10 @@ class PrescanScanner {
       return;
     }
 
-    // Tokens containing a decimal point are treated as float/decimal lexemes
-    // and remain an accepted JS round-trip limitation (plan §11).
-    const isFloatLexeme = token.includes(".");
-    if (!isFloatLexeme && Number.isInteger(value) && Math.abs(value) > MAX_SAFE) {
+    // Any integer-valued token outside the safe range fails closed, including
+    // decimal/exponent forms such as 9007199254740993.0 and 1.0e20. Safe
+    // integer-valued decimal tokens (for example 1.0) remain allowed.
+    if (Number.isInteger(value) && Math.abs(value) > MAX_SAFE) {
       this.findings.push({
         code: "unsafe-integer",
         message: `Integer-valued number token ${token} is outside ±(2^53−1) at ${pointer} (line ${startLine}, column ${startColumn})`,

@@ -6,6 +6,7 @@ import {
   getDisplayName,
   getFieldDescriptors,
   getKind,
+  describeNodeForInspector,
   loadPlacesBackup,
   normalizeContainer,
   prepareSave,
@@ -155,6 +156,11 @@ describe("Places adapter pipeline", () => {
       expect(compressed.stage).toBe("compressed");
       expect(compressed.error).toMatch(/compressed/i);
     }
+    const jsonlz4 = loadPlacesBackup(JSON.stringify(createValidPlacesDoc()), {
+      filePath: "/virtual/bookmarks-2026-12-26.JSONLZ4",
+    });
+    expect(jsonlz4.status).toBe("not-loadable");
+    if (jsonlz4.status === "not-loadable") expect(jsonlz4.stage).toBe("compressed");
   });
 
   it("serializes the example deterministically with normalized indexes and 2-space indentation", () => {
@@ -179,7 +185,7 @@ describe("Places adapter pipeline", () => {
     const reparsed = parseRaw(JSON.parse(serialized));
     const validation = validateRaw(reparsed);
     expect(validation.errors).toEqual([]);
-    const reprojected = projectToDocument(reparsed, { validation });
+    const reprojected = projectToDocument(reparsed);
     expect(Object.keys(reprojected.nodes)).toHaveLength(5190);
     expect(reprojected.nextId).toBe(8150);
     expect(serializeDocument(reprojected)).toBe(serialized);
@@ -246,6 +252,21 @@ describe("Places adapter pipeline", () => {
     expect(getDisplayName({ root: "unfiledBookmarksFolder", title: "unfiled" })).toBe("Other Bookmarks");
     expect(getDisplayName({ root: "mobileFolder", title: "mobile" })).toBe("Mobile Bookmarks");
     expect(getDisplayName({ title: "Plain title" })).toBe("Plain title");
+    expect(
+      getDisplayName({ title: "Outer", raw: { title: "Nested" } }),
+    ).toBe("Outer");
+    expect(
+      getFieldDescriptors("bookmark", {
+        ...makeBookmark(),
+        raw: { title: "Nested" },
+        isBuiltinRoot: true,
+      }).some((d) => d.key === "raw" && d.section === "extra"),
+    ).toBe(true);
+    expect(
+      getFieldDescriptors("folder", { root: "tagsFolder", title: "Tags" }).find(
+        (d) => d.key === "title",
+      )?.editable,
+    ).toBe(true);
 
     const bookmarkDescriptors = getFieldDescriptors("bookmark", makeBookmark({ tags: "a" }));
     expect(bookmarkDescriptors.find((d) => d.key === "title")?.editable).toBe(true);
@@ -291,6 +312,46 @@ describe("Places adapter pipeline", () => {
     touch(node, [parent], 5000);
     expect(node.lastModified).toBe(5000);
     expect(parent.lastModified).toBe(5000);
+  });
+
+  it("does not mislabel legacy tagsFolder as a built-in root in inspector descriptors", () => {
+    const raw = makeFolder({ guid: "tagsfolder12", title: "Tags", root: "tagsFolder", id: 50 });
+    const loaded = loadPlacesBackup(JSON.stringify({
+      ...createValidPlacesDoc(),
+      children: [
+        ...(createValidPlacesDoc().children as unknown[]),
+        { ...raw, index: 4 },
+      ],
+    }));
+    expect(loaded.status).toBe("ok");
+    if (loaded.status !== "ok") return;
+    const view = describeNodeForInspector(loaded.document.nodes["tagsfolder12"]);
+    expect(view.isBuiltinRoot).toBe(false);
+    expect(view.showRoot).toBe(false);
+    expect(view.titleValue).toBe("Tags");
+    expect(view.kindLabel).toBe("Folder");
+  });
+
+  it("does not accept caller-supplied validation reports", () => {
+    const doc = createValidPlacesDoc();
+    const menu = findChild(doc, "menu________")!;
+    const bm = (menu.children as Record<string, unknown>[])[0];
+    bm.guid = "duplicateguid";
+    // compile-time guarantee: ProjectionMeta has no validation field; runtime
+    // extra properties are ignored and the raw tree is validated fresh.
+    const raw = parseRaw(cloneJson(doc));
+    expect(() => projectToDocument(raw, {} as never)).toThrow(ProjectionError);
+  });
+
+  it("fails closed at prescan for extreme nesting", () => {
+    const depth = 20000;
+    const text = "[".repeat(depth) + "1" + "]".repeat(depth);
+    const result = loadPlacesBackup(text);
+    expect(result.status).toBe("not-loadable");
+    if (result.status === "not-loadable") {
+      expect(result.stage).toBe("prescan");
+      expect(result.prescan?.findings.some((f) => f.code === "depth-limit")).toBe(true);
+    }
   });
 
   it("throws ProjectionError when projecting a document with errors", () => {

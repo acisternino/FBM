@@ -2,7 +2,7 @@
 
 A cross-platform desktop utility for editing **Firefox Places bookmarks-backup JSON files** (`bookmarks-YYYY-MM-DD.json`) through a classical, keyboard-first dual-pane tree interface.
 
-> **Status:** Milestone 3 complete — classical minimal application shell and read-only dual-pane tree UI over the Milestone 2 Places/model layers, with 20k-node benchmark virtualization enabled. Editing, DnD, clipboard/sort wiring and repair UI arrive in Milestones 4–7.
+> **Status:** Milestone 3 complete + independent-review remediation pass applied (awaiting user review) — classical minimal application shell and read-only dual-pane tree UI over the Milestone 2 Places/model layers, with 20k-node benchmark virtualization enabled. Editing, DnD, clipboard/sort wiring and repair UI arrive in Milestones 4–7.
 
 ## What it will do
 
@@ -31,7 +31,8 @@ Target platforms: Windows, macOS, Linux (no mobile).
 - **Inspector shell (read-only)**: open by default, collapsible via header control, reopens on single selection or F2 (focuses title field). Shows editable-field placeholders (read-only until Milestone 7), managed fields with formatted dates/raw µs tooltips, built-in friendly root state, empty-folder placeholder, collapsible Advanced (guid/id/index) and Extra fields (preserved unknown fields/iconUri JSON preview); multi-selection shows "N items selected"; empty shows the select hint.
 - **Status bar**: transient messages (auto-clear 5 s or on next action), persistent repair-mode indicator, file basename with full-path/size tooltip and Modified marker when dirty, memoized node counts (total/folders/bookmarks/separators), active-pane selection count, and a clickable validation badge opening a read-only validation panel. Repair documents open in a read-only repair placeholder listing errors (full repair UI in Milestone 7).
 - **File actions in the shell**: Open uses the `FileProvider` seam and the Milestone 2 load pipeline; Save stays disabled while clean (same-path lifecycle in Milestone 8); Save As writes the normalized 2-space indented UTF-8 document through the existing atomic Go/fake service. Opening a CLI file path still opens it automatically on startup.
-- **Benchmark** (`wails3 task bench:m3` / `cd frontend && npm run bench:m3`): see [docs/m3-benchmark.md](docs/m3-benchmark.md) — 20k nodes fully expanded in both panes: non-virtualized 5,251 ms render / 154 MB heap; virtualized 85.9 ms render, 70 DOM rows, +1.99 MB; 100-entry immutable-snapshot history retains ~37.6 MB and is kept for now.
+- **Benchmark** (`wails3 task bench:m3` / `cd frontend && npm run bench:m3`): see [docs/m3-benchmark.md](docs/m3-benchmark.md) — 20k nodes fully expanded in both panes (median of 3 samples): non-virtualized 7,107 ms render / 548 ms update / 154.2 MB heap; virtualized 105 ms render / 46 ms update / 74 DOM rows / +2.46 MB; 100-entry immutable-snapshot history retains ~37.6 MB and is kept for now.
+- **Independent review remediation pass**: Wails provider bootstrap hardened (env/bridge/event detection), pre-scan unsafe decimal/exponent fail-closed + nesting guard, omitted opaque common/root/child-order validation added, invalid UTF-8 rejected in Go transport, Save As routed through `prepareSave`, repair lock/fixed-builtin guards, prototype-safe identity maps, depth-64 load/mutation guard, Unicode tag length consistency, unknown-field option-collision fixes, cursor-only Left/Right selection preservation, view/history reconciliation, adapter/UI schema boundary cleanup with legacy-root labeling fix, empty macOS native menu, committed-write warning path, async open ordering, `.jsonlz4` path detection, SHA-256-only fake fingerprints, and reproducible benchmark assertions.
 - The previous provisional slice and temporary DnD spike panel were removed when the real shell landed; the DnD decision record remains in [docs/dnd-spike.md](docs/dnd-spike.md).
 
 ## Places schema and model layer (Milestone 2)
@@ -48,7 +49,7 @@ Target platforms: Windows, macOS, Linux (no mobile).
   - `sort.ts`: separator-delimited stable section sorting with injectable `Intl.Collator`, timestamps and undo semantics.
   - `dnd.ts`: pure `resolveDrop` (before/after/into zones, modifiers, D14, cycles, no-op detection).
   - `selection.ts`, `clipboard.ts`, `history.ts`: selection pruning/payloads, cursor-vs-selection command targets, collapse reconciliation, cut/copy clipboard snapshots and staleness, immutable-snapshot undo/redo with saved revision and monotonic `nextId` high-water mark.
-- Unit/component tests cover pre-scan, occurrence parsing, validation, repair actions, projection/serialization of the real example (loaded read-only: 5,190 nodes, 0 errors, root index-gap warning), operation guards, copy references, sorting, `resolveDrop`, selection/clipboard, undo/redo, keymap, store and shell interactions (Vitest: 15 files, 152 tests).
+- Unit/component tests cover pre-scan, occurrence parsing, validation, repair actions, projection/serialization of the real example (loaded read-only: 5,190 nodes, 0 errors, root index-gap warning), operation guards, copy references, sorting, `resolveDrop`, selection/clipboard, undo/redo, keymap, store and shell interactions (Vitest: 17 files, 178 tests).
 
 ## Development
 

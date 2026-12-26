@@ -23,20 +23,14 @@ export const FAKE_COPY_PATH = "/virtual/bookmarks-copy.json";
 
 async function sha256Hex(text: string): Promise<string> {
   const bytes = new TextEncoder().encode(text);
-  if (globalThis.crypto?.subtle) {
-    const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
-    return Array.from(new Uint8Array(digest))
-      .map((b) => b.toString(16).padStart(2, "0"))
-      .join("");
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) {
+    throw new Error("WebCrypto SHA-256 is unavailable in this environment.");
   }
-  // Deterministic fallback for minimal test environments without WebCrypto.
-  let h1 = 0x811c9dc5;
-  let h2 = 0x01000193;
-  for (const b of bytes) {
-    h1 = Math.imul(h1 ^ b, 0x01000193) >>> 0;
-    h2 = Math.imul(h2 + b, 0x85ebca6b) >>> 0;
-  }
-  return h1.toString(16).padStart(8, "0").repeat(4) + h2.toString(16).padStart(8, "0").repeat(4);
+  const digest = await subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
 }
 
 async function fakeFingerprint(content: string, mtime: string): Promise<FileFingerprint> {

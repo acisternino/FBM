@@ -11,11 +11,17 @@ export const TYPE_CODE_BY_KIND = {
   separator: 3,
 } as const;
 
-export const KIND_BY_TYPE: Record<string, Kind> = {
-  [TYPE_BOOKMARK]: "bookmark",
-  [TYPE_FOLDER]: "folder",
-  [TYPE_SEPARATOR]: "separator",
-};
+function nullProtoRecord<T>(entries: Array<[string, T]>): Readonly<Record<string, T>> {
+  const out: Record<string, T> = Object.create(null) as Record<string, T>;
+  for (const [key, value] of entries) out[key] = value;
+  return Object.freeze(out);
+}
+
+export const KIND_BY_TYPE: Readonly<Record<string, Kind>> = nullProtoRecord([
+  [TYPE_BOOKMARK, "bookmark"],
+  [TYPE_FOLDER, "folder"],
+  [TYPE_SEPARATOR, "separator"],
+]);
 
 export const DOCUMENT_ROOT_GUID = "root________";
 
@@ -43,22 +49,17 @@ export const ALL_BUILTIN_ROOTS: readonly BuiltinRootInfo[] = [
   ...BUILTIN_FOLDER_ROOTS,
 ];
 
-export const BUILTIN_GUID_TO_MARKER: Readonly<Record<string, string>> = Object.freeze(
-  Object.fromEntries(ALL_BUILTIN_ROOTS.map((r) => [r.guid, r.marker])),
+export const BUILTIN_GUID_TO_MARKER: Readonly<Record<string, string>> = nullProtoRecord(
+  ALL_BUILTIN_ROOTS.map((root) => [root.guid, root.marker]),
 );
 
-export const BUILTIN_MARKER_TO_GUID: Readonly<Record<string, string>> = Object.freeze(
-  Object.fromEntries(ALL_BUILTIN_ROOTS.map((r) => [r.marker, r.guid])),
+export const BUILTIN_MARKER_TO_GUID: Readonly<Record<string, string>> = nullProtoRecord(
+  ALL_BUILTIN_ROOTS.map((root) => [root.marker, root.guid]),
 );
 
-export const BUILTIN_MARKER_TO_LABEL: Readonly<Record<string, string>> = Object.freeze({
-  placesRoot: "Places",
-  bookmarksMenuFolder: "Bookmarks Menu",
-  toolbarFolder: "Bookmarks Toolbar",
-  unfiledBookmarksFolder: "Other Bookmarks",
-  mobileFolder: "Mobile Bookmarks",
-  tagsFolder: "Tags (legacy)",
-});
+export const BUILTIN_MARKER_TO_LABEL: Readonly<Record<string, string>> = nullProtoRecord(
+  ALL_BUILTIN_ROOTS.map((root) => [root.marker, root.label]),
+);
 
 export function isKnownType(type: unknown): type is string {
   return typeof type === "string" && hasOwn(KIND_BY_TYPE, type);
@@ -91,11 +92,22 @@ export function isBuiltinGuid(guid: string): boolean {
 }
 
 export function isBuiltinFolderGuid(guid: string): boolean {
-  return BUILTIN_FOLDER_ROOTS.some((r) => r.guid === guid);
+  return BUILTIN_FOLDER_ROOTS.some((root) => root.guid === guid);
 }
 
 export function isBuiltinMarker(marker: string): boolean {
   return hasOwn(BUILTIN_MARKER_TO_GUID, marker);
+}
+
+export function isBuiltinRootObject(raw: Record<string, unknown>): boolean {
+  return typeof raw.root === "string" && isBuiltinMarker(raw.root);
+}
+
+export function isBuiltinFolderObject(raw: Record<string, unknown>): boolean {
+  return (
+    typeof raw.root === "string" &&
+    BUILTIN_FOLDER_ROOTS.some((root) => root.marker === raw.root)
+  );
 }
 
 export function friendlyLabelForMarker(marker: unknown): string | undefined {

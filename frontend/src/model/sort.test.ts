@@ -286,7 +286,7 @@ describe("sortFolder operation", () => {
     expect(undone.history.present.nodes).toEqual(doc.nodes);
     expect(undone.history.present.nodes["menu________"].raw.lastModified).toBe(1000);
     expect(undone.history.present.nodes[a.guid as string].raw.lastModified).toBe(1000);
-    expect(undone.view?.panes.left.selection).toEqual([b.guid as string]);
+    expect(undone.view?.panes.left?.selection).toEqual([b.guid as string]);
     const redone = redoHistory(undone.history);
     expect(redone.history.present.nodes).toEqual(sorted.state.nodes);
     expect(redone.history.present.nodes[a.guid as string].raw.lastModified).toBe(7000);

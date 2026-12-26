@@ -317,6 +317,112 @@ describe("validateRaw", () => {
     expect(codes(report)).toContain("unsafe-number");
   });
 
+
+  it("validates common fields, roots and child order for opaque nodes", () => {
+    const doc = createValidPlacesDoc();
+    const menu = findChild(doc, "menu________")!;
+    (menu.children as unknown[]).push(
+      makeOpaque({
+        guid: "opaqueaaaaaa",
+        title: 42,
+        index: -1,
+        dateAdded: "bad",
+        lastModified: -5,
+        typeCode: "oops",
+        id: 910,
+      }),
+    );
+    let report = check(doc);
+    const codes1 = codes(report);
+    expect(codes1).toContain("invalid-title");
+    expect(codes1).toContain("invalid-index");
+    expect(codes1).toContain("invalid-timestamp");
+    expect(codes1).toContain("invalid-field-type");
+
+    const opaqueRoot = createValidPlacesDoc();
+    opaqueRoot.type = "application/x-future-root";
+    opaqueRoot.typeCode = 2;
+    report = check(opaqueRoot);
+    expect(codes(report)).toContain("opaque-kind");
+    expect(codes(report)).toContain("invalid-document-root");
+
+    const opaqueBuiltin = createValidPlacesDoc();
+    const menu2 = findChild(opaqueBuiltin, "menu________")!;
+    menu2.type = "application/x-future-folder";
+    delete menu2.typeCode;
+    report = check(opaqueBuiltin);
+    expect(codes(report)).toContain("builtin-wrong-kind");
+
+    const opaqueChildren = createValidPlacesDoc();
+    const menu3 = findChild(opaqueChildren, "menu________")!;
+    (menu3.children as unknown[]).push(
+      makeOpaque({
+        guid: "opaqueord123",
+        title: "Opaque",
+        index: 1,
+        id: 911,
+        children: [
+          makeBookmark({ guid: "opaquechild1", index: 2, id: 912 }),
+          makeBookmark({ guid: "opaquechild2", index: 1, id: 913 }),
+        ],
+      }),
+    );
+    report = check(opaqueChildren);
+    expect(codes(report)).toContain("index-order");
+  });
+
+  it("reports depth > 64 as error and extreme unknown nesting cleanly", () => {
+    const doc = createValidPlacesDoc();
+    const menu = findChild(doc, "menu________")!;
+    let parent = menu;
+    for (let i = 0; i < 64; i += 1) {
+      const child = makeFolder({
+        guid: `d${String(i).padStart(11, "0")}`,
+        title: `Depth ${i}`,
+        index: 0,
+        id: 2000 + i,
+        children: [],
+      });
+      (parent.children as unknown[]).push(child);
+      parent = child;
+    }
+    let report = check(doc);
+    expect(report.errors.some((e) => e.code === "depth-limit")).toBe(true);
+
+    const deepUnknown = createValidPlacesDoc();
+    const menu2 = findChild(deepUnknown, "menu________")!;
+    const bm = (menu2.children as Record<string, unknown>[])[0];
+    let nested: unknown = 1;
+    for (let i = 0; i < 1000; i += 1) nested = [nested];
+    bm.unknownDeep = nested;
+    report = check(deepUnknown);
+    expect(report.errors.some((e) => e.code === "depth-limit")).toBe(true);
+  });
+
+  it("treats inherited names such as constructor/__proto__ safely in identity lookups", () => {
+    const doc = createValidPlacesDoc();
+    const menu = findChild(doc, "menu________")!;
+    const bm = (menu.children as Record<string, unknown>[])[0];
+    bm.guid = "constructor";
+    bm.root = "bookmarksMenuFolder";
+    const report = check(doc);
+    expect(report.errors.some((e) => e.code === "root-marker-guid-mismatch")).toBe(true);
+    const setMarker = report.repairOffers.filter((o) => o.kind === "set-root-marker");
+    expect(setMarker.every((o) => typeof o.params?.expectedRoot === "string")).toBe(true);
+  });
+
+  it("counts tag length consistently in Unicode code points", () => {
+    const doc = createValidPlacesDoc();
+    const menu = findChild(doc, "menu________")!;
+    const bm = (menu.children as Record<string, unknown>[])[0];
+    bm.tags = "😀".repeat(100);
+    let report = check(doc);
+    expect(report.errors).toEqual([]);
+    bm.tags = "😀".repeat(101);
+    report = check(doc);
+    expect(report.errors.some((e) => e.code === "invalid-tags")).toBe(true);
+  });
+
   it("warns on >20,000 nodes and depth >15 using soft thresholds", () => {
     const doc = createValidPlacesDoc() as Record<string, unknown>;
     const menu = (doc.children as Record<string, unknown>[])[0];

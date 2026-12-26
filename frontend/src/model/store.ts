@@ -14,12 +14,16 @@ import type {
   ViewState,
   ValidationReport,
 } from "./types";
-import type { RawDocument } from "../schema/places/raw";
-import { loadPlacesBackup, serializeDocument } from "../schema/places/adapter";
+import {
+  loadPlacesBackup,
+  prepareSave,
+  type RawDocument,
+} from "../schema/places/adapter";
 import {
   getCommandTargets,
   getVisibleRows,
   reconcileCollapse,
+  reconcilePaneState,
   selectRange,
   toggleSelection,
 } from "./selection";
@@ -39,7 +43,7 @@ export type PaneId = "left" | "right";
 export interface StatusMessage {
   id: number;
   text: string;
-  kind: "info" | "error";
+  kind: "info" | "warning" | "error";
 }
 
 export interface RepairState {
@@ -132,6 +136,7 @@ function applyViewFocus(doc: DocumentState, view: ViewState, focus: ViewFocus): 
     if (focus.activePane) draft.activePane = focus.activePane;
     for (const paneId of ["left", "right"] as const) {
       const paneFocus = focus.panes[paneId];
+      if (!paneFocus) continue; // unaffected pane keeps its current view state
       const pane = draft.panes[paneId];
       const expanded = new Set<NodeId>(pane.expanded);
       for (const id of paneFocus.selection) {
@@ -141,12 +146,15 @@ function applyViewFocus(doc: DocumentState, view: ViewState, focus: ViewFocus): 
           parent = doc.nodes[parent]?.parentId ?? null;
         }
       }
-      const visible = getVisibleRows(doc, expanded);
+      const reconciledExpanded = new Set<NodeId>();
+      for (const id of expanded) {
+        const node = doc.nodes[id];
+        if (node && node.children.length > 0) reconciledExpanded.add(id);
+      }
+      const visible = getVisibleRows(doc, reconciledExpanded);
       const visibleSet = new Set(visible);
       pane.expanded.clear();
-      for (const id of expanded) {
-        if (doc.nodes[id]) pane.expanded.add(id);
-      }
+      for (const id of reconciledExpanded) pane.expanded.add(id);
       pane.selection = visible.filter((id) => paneFocus.selection.includes(id));
       const restoredCursor =
         paneFocus.cursorId && visibleSet.has(paneFocus.cursorId)
@@ -159,8 +167,19 @@ function applyViewFocus(doc: DocumentState, view: ViewState, focus: ViewFocus): 
   return next;
 }
 
+function reconcileViewWithDoc(doc: DocumentState, view: ViewState): ViewState {
+  return {
+    activePane: view.activePane,
+    panes: {
+      left: reconcilePaneState(doc, view.panes.left, view.panes.left.expanded),
+      right: reconcilePaneState(doc, view.panes.right, view.panes.right.expanded),
+    },
+  };
+}
+
 export function createAppStore(provider: FileProvider) {
   let statusCounter = 0;
+  let openRequestSeq = 0;
   const nextStatus = (text: string, kind: StatusMessage["kind"] = "info"): StatusMessage => {
     statusCounter += 1;
     return { id: statusCounter, text, kind };
@@ -168,6 +187,49 @@ export function createAppStore(provider: FileProvider) {
 
   return createStore<AppStoreState>((set, get) => {
     const presentDoc = (): DocumentState | null => get().history?.present ?? null;
+
+    const applyOpenedFile = (file: OpenedFile): void => {
+      const result = loadPlacesBackup(file.content, {
+        filePath: file.path,
+        fingerprint: file.fingerprint,
+      });
+      if (result.status === "ok") {
+        const history = createHistory(result.document);
+        set({
+          history,
+          repair: null,
+          view: createInitialViewState(),
+          clipboard: createClipboard(),
+          inspectorOpen: true,
+          persistentStatus: null,
+          focusTreeRequest: get().focusTreeRequest + 1,
+          status: nextStatus(`Opened ${file.path}`),
+        });
+        return;
+      }
+      if (result.status === "repair") {
+        const count = result.validation.errors.length;
+        set({
+          history: null,
+          repair: {
+            raw: result.raw,
+            validation: result.validation,
+            filePath: file.path,
+            fingerprint: file.fingerprint,
+          },
+          view: createInitialViewState(),
+          clipboard: createClipboard(),
+          inspectorOpen: true,
+          persistentStatus: `Repair mode — ${count} error${count === 1 ? "" : "s"}`,
+          focusTreeRequest: get().focusTreeRequest + 1,
+          status: nextStatus(`Opened ${file.path} — repair mode`),
+        });
+        return;
+      }
+      set({
+        status: nextStatus(`Could not open ${file.path}: ${result.error}`, "error"),
+      });
+    };
 
     const setCursorTo = (
       paneId: PaneId,
@@ -233,66 +295,34 @@ export function createAppStore(provider: FileProvider) {
       },
 
       loadOpenedFile(file) {
-        const result = loadPlacesBackup(file.content, {
-          filePath: file.path,
-          fingerprint: file.fingerprint,
-        });
-        if (result.status === "ok") {
-          const history = createHistory(result.document);
-          set({
-            history,
-            repair: null,
-            view: createInitialViewState(),
-            clipboard: createClipboard(),
-            inspectorOpen: true,
-            persistentStatus: null,
-            focusTreeRequest: get().focusTreeRequest + 1,
-            status: nextStatus(`Opened ${file.path}`),
-          });
-          return;
-        }
-        if (result.status === "repair") {
-          const count = result.validation.errors.length;
-          set({
-            history: null,
-            repair: {
-              raw: result.raw,
-              validation: result.validation,
-              filePath: file.path,
-              fingerprint: file.fingerprint,
-            },
-            view: createInitialViewState(),
-            clipboard: createClipboard(),
-            inspectorOpen: true,
-            persistentStatus: `Repair mode — ${count} error${count === 1 ? "" : "s"}`,
-            focusTreeRequest: get().focusTreeRequest + 1,
-            status: nextStatus(`Opened ${file.path} — repair mode`),
-          });
-          return;
-        }
-        set({
-          status: nextStatus(`Could not open ${file.path}: ${result.error}`, "error"),
-        });
+        openRequestSeq += 1; // invalidate any in-flight provider open
+        applyOpenedFile(file);
       },
 
       async openFile() {
+        const requestId = (openRequestSeq += 1);
         try {
           const file = await provider.openFile();
+          if (requestId !== openRequestSeq) return;
           if (!file) {
             set({ status: nextStatus("Open cancelled") });
             return;
           }
-          get().loadOpenedFile(file);
+          applyOpenedFile(file);
         } catch (error) {
+          if (requestId !== openRequestSeq) return;
           set({ status: nextStatus(`Open failed: ${errorMessage(error)}`, "error") });
         }
       },
 
       async openStartup() {
+        const requestId = (openRequestSeq += 1);
         try {
           const file = await provider.openStartup();
-          if (file) get().loadOpenedFile(file);
+          if (requestId !== openRequestSeq) return;
+          if (file) applyOpenedFile(file);
         } catch (error) {
+          if (requestId !== openRequestSeq) return;
           set({ status: nextStatus(`Open failed: ${errorMessage(error)}`, "error") });
         }
       },
@@ -307,13 +337,33 @@ export function createAppStore(provider: FileProvider) {
           return;
         }
         try {
-          const text = serializeDocument(doc);
-          const saved = await provider.saveCopy(text);
+          const prepared = prepareSave(doc);
+          if (!prepared.ok) {
+            const issue = prepared.validation.errors[0];
+            const finding = prepared.prescan?.findings[0];
+            const reason = issue
+              ? `${issue.code}: ${issue.message}`
+              : finding
+                ? finding.message
+                : "normalized candidate is invalid";
+            set({ status: nextStatus(`Save As blocked: ${reason}`, "error") });
+            return;
+          }
+          const saved = await provider.saveCopy(prepared.text);
           if (!saved) {
             set({ status: nextStatus("Save cancelled") });
             return;
           }
-          set({ status: nextStatus(`Saved 2-space indented copy to ${saved.path}`) });
+          if (saved.warning) {
+            set({
+              status: nextStatus(
+                `Saved 2-space indented copy to ${saved.path} — warning: ${saved.warning}`,
+                "warning",
+              ),
+            });
+          } else {
+            set({ status: nextStatus(`Saved 2-space indented copy to ${saved.path}`) });
+          }
         } catch (error) {
           set({ status: nextStatus(`Save failed: ${errorMessage(error)}`, "error") });
         }
@@ -457,7 +507,7 @@ export function createAppStore(provider: FileProvider) {
         if (!pane.expanded.has(cursorId)) {
           get().toggleExpanded(paneId, cursorId);
         } else {
-          setCursorTo(paneId, node.children[0]);
+          setCursorTo(paneId, node.children[0], { preserveSelection: true });
         }
       },
 
@@ -477,7 +527,9 @@ export function createAppStore(provider: FileProvider) {
         const parentId = node.parentId;
         if (!parentId || parentId === doc.rootId) return;
         const visible = getVisibleRows(doc, pane.expanded);
-        if (visible.includes(parentId)) setCursorTo(paneId, parentId);
+        if (visible.includes(parentId)) {
+          setCursorTo(paneId, parentId, { preserveSelection: true });
+        }
       },
 
       moveCursor(paneId, movement, options = {}) {
@@ -594,9 +646,10 @@ export function createAppStore(provider: FileProvider) {
         const result = undoHistory(state.history);
         if (!result.entry) return;
         const doc = result.history.present;
-        const nextView = result.view
+        const focusedView = result.view
           ? applyViewFocus(doc, state.view, result.view)
           : state.view;
+        const nextView = reconcileViewWithDoc(doc, focusedView);
         set({
           history: result.history,
           view: nextView,
@@ -610,9 +663,10 @@ export function createAppStore(provider: FileProvider) {
         const result = redoHistory(state.history);
         if (!result.entry) return;
         const doc = result.history.present;
-        const nextView = result.view
+        const focusedView = result.view
           ? applyViewFocus(doc, state.view, result.view)
           : state.view;
+        const nextView = reconcileViewWithDoc(doc, focusedView);
         set({
           history: result.history,
           view: nextView,

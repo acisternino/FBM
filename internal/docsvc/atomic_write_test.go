@@ -2,6 +2,8 @@ package docsvc
 
 import (
 	"bytes"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -183,3 +185,71 @@ func mustModTime(t *testing.T, path string) time.Time {
 	}
 	return info.ModTime()
 }
+
+func TestWriteFileAtomicPostRenameFailureReturnsCommittedError(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "committed.json")
+	if err := os.WriteFile(target, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	previous := syncDirectory
+	syncDirectory = func(string) error { return errors.New("injected fsync failure") }
+	t.Cleanup(func() { syncDirectory = previous })
+
+	content := []byte("new committed content\n")
+	fp, err := WriteFileAtomic(target, content)
+	if err == nil {
+		t.Fatal("expected committed warning error")
+	}
+	var committed *CommittedWriteError
+	if !errors.As(err, &committed) {
+		t.Fatalf("error = %T %v, want *CommittedWriteError", err, err)
+	}
+	got, readErr := os.ReadFile(target)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if !bytes.Equal(got, content) {
+		t.Fatalf("target was not replaced atomically: %q", got)
+	}
+	if fp.SHA256 != FingerprintBytes(content, mustModTime(t, target)).SHA256 {
+		t.Fatalf("returned fingerprint = %+v", fp)
+	}
+	if committed.Fingerprint.SHA256 != fp.SHA256 {
+		t.Fatalf("committed fingerprint mismatch: %+v vs %+v", committed.Fingerprint, fp)
+	}
+	if !strings.Contains(committed.Error(), "finalization failed") {
+		t.Fatalf("unexpected message: %s", committed.Error())
+	}
+}
+
+func TestReadFileRawRejectsConcurrentModification(t *testing.T) {
+	previous := readOnceFn
+	modA := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	modB := modA.Add(time.Second)
+	makeInfo := func(mod time.Time) os.FileInfo { return fakeFileInfo{mod: mod, size: 3} }
+	calls := 0
+	readOnceFn = func(path string) ([]byte, os.FileInfo, os.FileInfo, error) {
+		calls++
+		return []byte("abc"), makeInfo(modA), makeInfo(modB), nil
+	}
+	t.Cleanup(func() { readOnceFn = previous })
+	if _, _, err := ReadFileRaw("ignored"); !errors.Is(err, ErrFileChangedWhileReading) {
+		t.Fatalf("err = %v, want ErrFileChangedWhileReading", err)
+	}
+	if calls != 3 {
+		t.Fatalf("read attempts = %d, want 3", calls)
+	}
+}
+
+type fakeFileInfo struct {
+	mod  time.Time
+	size int64
+}
+
+func (f fakeFileInfo) Name() string       { return "fake" }
+func (f fakeFileInfo) Size() int64        { return f.size }
+func (f fakeFileInfo) Mode() fs.FileMode  { return 0o644 }
+func (f fakeFileInfo) ModTime() time.Time { return f.mod }
+func (f fakeFileInfo) IsDir() bool        { return false }
+func (f fakeFileInfo) Sys() any           { return nil }

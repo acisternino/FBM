@@ -31,6 +31,10 @@ func main() {
 		},
 	})
 
+	// The shell provides its own in-window menu bar; install an empty native
+	// menu so macOS does not add Wails' default native application menu.
+	app.Menu.Set(application.NewMenu())
+
 	app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:            "fbm",
 		Width:            1200,

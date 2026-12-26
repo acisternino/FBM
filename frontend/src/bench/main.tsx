@@ -3,11 +3,13 @@ import { createRoot } from "react-dom/client";
 import { loadPlacesBackup } from "../schema/places/adapter";
 import { createHistory, commitHistory } from "../model/history";
 import { editNode } from "../model/operations";
-import { createOperationEnv } from "../schema/places/identity";
+import { createOperationEnv } from "../schema/places/adapter";
 import { createAppStore } from "../model/store";
 import { createFakeFileProvider } from "../platform/fake";
 import { AppStoreContext } from "../ui/AppStoreContext";
 import { AppShell } from "../ui/AppShell";
+import { setVirtualizationEnabledForBenchmark } from "../ui/virtualization";
+import { build20kDoc } from "../schema/places/fixtures/benchmark";
 import "../ui/tokens.css";
 import "../ui/shell.css";
 
@@ -19,102 +21,6 @@ declare global {
   }
 }
 
-function bookmark(index: number, id: number, position: number) {
-  return {
-    guid: `b${String(index).padStart(11, "0")}`,
-    title: `Bookmark ${index}`,
-    uri: `https://example.com/${index}`,
-    index: position,
-    dateAdded: 1000,
-    lastModified: 1000,
-    id,
-    typeCode: 1,
-    type: "text/x-moz-place",
-  };
-}
-
-function folder(guid: string, title: string, index: number, id: number, children: unknown[]) {
-  return {
-    guid,
-    title,
-    index,
-    dateAdded: 1000,
-    lastModified: 1000,
-    id,
-    typeCode: 2,
-    type: "text/x-moz-place-container",
-    children,
-  };
-}
-
-function build20kDoc(): Record<string, unknown> {
-  // 1 root + 4 builtins + 3 extra builtin children + 15 chain folders + 19,977 bookmarks = 20,000 nodes.
-  let deepest: Record<string, unknown> = folder(
-    `f${String(15).padStart(11, "0")}`,
-    "Chain 15",
-    0,
-    5000 + 15,
-    Array.from({ length: 19977 }, (_, i) => bookmark(i, 10000 + i, i)),
-  );
-  for (let i = 14; i >= 1; i -= 1) {
-    deepest = folder(
-      `f${String(i).padStart(11, "0")}`,
-      `Chain ${i}`,
-      0,
-      5000 + i,
-      [deepest],
-    );
-  }
-  const menu = {
-    guid: "menu________",
-    title: "menu",
-    index: 0,
-    dateAdded: 1000,
-    lastModified: 1000,
-    id: 2,
-    typeCode: 2,
-    type: "text/x-moz-place-container",
-    root: "bookmarksMenuFolder",
-    children: [deepest],
-  };
-  const toolbar: Record<string, unknown> = folder(
-    "toolbar_____",
-    "toolbar",
-    1,
-    3,
-    [bookmark(90000, 90001, 0)],
-  );
-  toolbar.root = "toolbarFolder";
-  const unfiled: Record<string, unknown> = folder(
-    "unfiled_____",
-    "unfiled",
-    2,
-    4,
-    [bookmark(90001, 90002, 0)],
-  );
-  unfiled.root = "unfiledBookmarksFolder";
-  const mobile: Record<string, unknown> = folder(
-    "mobile______",
-    "mobile",
-    3,
-    5,
-    [bookmark(90002, 90003, 0)],
-  );
-  mobile.root = "mobileFolder";
-  return {
-    guid: "root________",
-    title: "",
-    index: 0,
-    dateAdded: 1000,
-    lastModified: 1000,
-    id: 1,
-    typeCode: 2,
-    type: "text/x-moz-place-container",
-    root: "placesRoot",
-    children: [menu, toolbar, unfiled, mobile],
-  };
-}
-
 function heapUsed(): number | null {
   const memory = window.performance.memory;
   return memory ? memory.usedJSHeapSize : null;
@@ -124,7 +30,16 @@ function toMB(bytes: number | null): number | null {
   return bytes === null ? null : Math.round((bytes / (1024 * 1024)) * 100) / 100;
 }
 
+async function nextPaint(): Promise<void> {
+  await new Promise<void>((resolve) =>
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+  );
+}
+
 async function run() {
+  const params = new URLSearchParams(window.location.search);
+  const virtualization = params.get("virtualization") !== "off";
+  setVirtualizationEnabledForBenchmark(virtualization);
   const json = JSON.stringify(build20kDoc());
   const loaded = loadPlacesBackup(json);
   if (loaded.status !== "ok") {
@@ -203,6 +118,9 @@ async function run() {
       </AppStoreContext.Provider>,
     );
   });
+  // Let ResizeObserver-driven viewport stabilization and paint settle before
+  // recording the initial render measurement.
+  await nextPaint();
   const initialRenderMs = performance.now() - renderStart;
   const domRowCount = document.querySelectorAll('[role="treeitem"]').length;
   if (typeof window.gc === "function") {
@@ -211,19 +129,23 @@ async function run() {
   }
   const heapAfterRender = heapUsed();
 
+  const renderedBookmarkEl = document.querySelector<HTMLElement>(
+    '[role="treeitem"][data-kind="bookmark"]',
+  );
   const targetId =
-    Object.values(doc.nodes).find((n) => n.kind === "bookmark" && n.raw.title === "Bookmark 0")?.id ??
-    firstBookmarkId;
+    renderedBookmarkEl?.getAttribute("data-row-id") ?? firstBookmarkId;
   const updateStart = performance.now();
   flushSync(() => {
     store.getState().selectRow("left", targetId);
   });
+  await nextPaint();
   const selectionUpdateMs = performance.now() - updateStart;
 
   // Row count after selecting; verify DOM state updated.
   const selectedRows = document.querySelectorAll('[role="treeitem"][data-selected="true"]').length;
 
   window.__M3_BENCHMARK__ = {
+    virtualization,
     nodeCount: Object.keys(doc.nodes).length,
     visibleRowsPerPane: Object.keys(doc.nodes).length - 1,
     domRowCount,

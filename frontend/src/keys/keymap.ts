@@ -166,7 +166,10 @@ export function resolveKeyCommand(
     return null;
   }
 
-  if (event.altKey && !primary) {
+  if (primary) return null; // reject unassigned primary+modifier combinations
+
+  if (event.altKey) {
+    if (event.shiftKey) return null;
     if (key === "ArrowUp") return resolution("tree.reorderUp", event, false);
     if (key === "ArrowDown") return resolution("tree.reorderDown", event, false);
     return null;

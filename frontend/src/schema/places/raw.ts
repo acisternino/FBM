@@ -51,6 +51,10 @@ export class RawParseError extends Error {
   }
 }
 
+/**
+ * Iterative occurrence-tree parser (no recursion, so hostile nesting cannot
+ * overflow the call stack). Occurrences are created in pre-order.
+ */
 export function parseRaw(parsed: unknown): RawDocument {
   if (!isRecord(parsed)) {
     throw new RawParseError("Top-level JSON value is not an object.");
@@ -60,13 +64,21 @@ export function parseRaw(parsed: unknown): RawDocument {
   const order: OccId[] = [];
   let nextOccurrence = 0;
 
-  const visit = (
+  interface Frame {
+    occ: RawOccurrence;
+    entries: unknown[];
+    index: number;
+  }
+
+  const stack: Frame[] = [];
+
+  const createOccurrence = (
     object: Record<string, unknown>,
     parentOccId: OccId | null,
     parentSlot: number | null,
     path: string,
     depth: number,
-  ): OccId => {
+  ): RawOccurrence => {
     const occId = `occ-${nextOccurrence}`;
     nextOccurrence += 1;
     const occurrence: RawOccurrence = {
@@ -81,42 +93,76 @@ export function parseRaw(parsed: unknown): RawDocument {
     };
     occurrences[occId] = occurrence;
     order.push(occId);
-
-    if (hasOwn(object, "children")) {
-      const rawChildren = object.children;
-      if (!Array.isArray(rawChildren)) {
-        occurrence.childrenIssue = "children is not an array";
-      } else {
-        rawChildren.forEach((entry, index) => {
-          const slotPath = joinJsonPointer(joinJsonPointer(path, "children"), String(index));
-          if (isRecord(entry)) {
-            const childOccId = visit(entry, occId, index, slotPath, depth + 1);
-            occurrence.children.push({ slot: index, value: entry, occId: childOccId, path: slotPath });
-            occurrence.childOccIds.push(childOccId);
-          } else {
-            occurrence.children.push({
-              slot: index,
-              value: entry,
-              occId: null,
-              path: slotPath,
-              issue: "Child entry is not an object",
-            });
-          }
-        });
-      }
-    }
-
-    return occId;
+    return occurrence;
   };
 
-  const rootOccId = visit(parsed, null, null, "", 0);
+  const prepareChildren = (occ: RawOccurrence, object: Record<string, unknown>): void => {
+    if (!hasOwn(object, "children")) return;
+    const rawChildren = object.children;
+    if (!Array.isArray(rawChildren)) {
+      occ.childrenIssue = "children is not an array";
+      return;
+    }
+    if (rawChildren.length > 0) {
+      stack.push({ occ, entries: rawChildren, index: 0 });
+    }
+  };
+
+  const rootOccurrence = createOccurrence(parsed, null, null, "", 0);
+  prepareChildren(rootOccurrence, parsed);
+
+  while (stack.length > 0) {
+    const frame = stack[stack.length - 1];
+    if (frame.index >= frame.entries.length) {
+      stack.pop();
+      continue;
+    }
+    const slotIndex = frame.index;
+    frame.index += 1;
+    const entry = frame.entries[slotIndex];
+    const slotPath = joinJsonPointer(
+      joinJsonPointer(frame.occ.path, "children"),
+      String(slotIndex),
+    );
+    if (isRecord(entry)) {
+      const childOccurrence = createOccurrence(
+        entry,
+        frame.occ.occId,
+        slotIndex,
+        slotPath,
+        frame.occ.depth + 1,
+      );
+      frame.occ.children.push({
+        slot: slotIndex,
+        value: entry,
+        occId: childOccurrence.occId,
+        path: slotPath,
+      });
+      frame.occ.childOccIds.push(childOccurrence.occId);
+      prepareChildren(childOccurrence, entry);
+    } else {
+      frame.occ.children.push({
+        slot: slotIndex,
+        value: entry,
+        occId: null,
+        path: slotPath,
+        issue: "Child entry is not an object",
+      });
+    }
+  }
+
   return {
-    rootOccId,
+    rootOccId: rootOccurrence.occId,
     root: parsed,
     occurrences,
     order,
     nodeCount: order.length,
   };
+}
+
+/** Detects `.jsonlz4` filenames case-insensitively (D11). */
+export function isCompressedBackupPath(filePath: string | null | undefined): boolean {
+  return typeof filePath === "string" && /\.jsonlz4$/i.test(filePath);
 }
 
 /** Detects Firefox compressed backup magic (mozLz40\0) without decompressing. */

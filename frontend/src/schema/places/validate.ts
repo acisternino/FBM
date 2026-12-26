@@ -4,7 +4,6 @@
  * do not block. Nothing is rewritten here.
  */
 import type {
-  Kind,
   RepairKind,
   RepairOffer,
   ValidationIssue,
@@ -14,12 +13,19 @@ import type {
 import {
   BUILTIN_FOLDER_ROOTS,
   BUILTIN_GUID_TO_MARKER,
+  BUILTIN_MARKER_TO_GUID,
   DOCUMENT_ROOT_GUID,
   expectedTypeCode,
   getKindFromObject,
   isBuiltinFolderGuid,
   isBuiltinMarker,
 } from "./kinds";
+import {
+  MAX_DOCUMENT_DEPTH,
+  MAX_JSON_NESTING,
+  SOFT_DEPTH_WARNING,
+  SOFT_NODE_COUNT_WARNING,
+} from "./limits";
 import {
   GUID_RE,
   TITLE_SOFT_WARNING_LENGTH,
@@ -121,41 +127,65 @@ class ReportBuilder {
   }
 }
 
-function checkSafeNumbers(value: unknown, pointer: string, b: ReportBuilder): void {
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) {
+function checkSafeNumbers(root: unknown, b: ReportBuilder): void {
+  const stack: Array<{ value: unknown; pointer: string; depth: number }> = [
+    { value: root, pointer: "", depth: 0 },
+  ];
+  while (stack.length > 0) {
+    const item = stack.pop()!;
+    if (item.depth > MAX_JSON_NESTING) {
       b.issue(
         "error",
-        "unsafe-number",
-        `Non-finite number at ${pointer || "/"} is not allowed.`,
-        pointer,
-        { field: undefined },
+        "depth-limit",
+        `JSON nesting exceeds the maximum supported depth of ${MAX_JSON_NESTING} at ${item.pointer || "/"}.`,
+        item.pointer,
       );
-    } else if (Math.abs(value) > Number.MAX_SAFE_INTEGER) {
-      b.issue(
-        "error",
-        "unsafe-number",
-        `Number ${value} at ${pointer || "/"} is outside ±(2^53−1).`,
-        pointer,
-      );
+      continue;
     }
-    return;
-  }
-  if (Array.isArray(value)) {
-    value.forEach((item, index) => checkSafeNumbers(item, joinJsonPointer(pointer, index), b));
-    return;
-  }
-  if (isRecord(value)) {
-    for (const key of Object.keys(value)) {
-      checkSafeNumbers(value[key], joinJsonPointer(pointer, key), b);
+    if (typeof item.value === "number") {
+      if (!Number.isFinite(item.value)) {
+        b.issue(
+          "error",
+          "unsafe-number",
+          `Non-finite number at ${item.pointer || "/"} is not allowed.`,
+          item.pointer,
+        );
+      } else if (Math.abs(item.value) > Number.MAX_SAFE_INTEGER) {
+        b.issue(
+          "error",
+          "unsafe-number",
+          `Number ${item.value} at ${item.pointer || "/"} is outside ±(2^53−1).`,
+          item.pointer,
+        );
+      }
+      continue;
+    }
+    if (Array.isArray(item.value)) {
+      for (let index = item.value.length - 1; index >= 0; index -= 1) {
+        stack.push({
+          value: item.value[index],
+          pointer: joinJsonPointer(item.pointer, index),
+          depth: item.depth + 1,
+        });
+      }
+      continue;
+    }
+    if (isRecord(item.value)) {
+      const keys = Object.keys(item.value);
+      for (let index = keys.length - 1; index >= 0; index -= 1) {
+        const key = keys[index];
+        stack.push({
+          value: item.value[key],
+          pointer: joinJsonPointer(item.pointer, key),
+          depth: item.depth + 1,
+        });
+      }
     }
   }
 }
 
 function validateChildren(
   occ: RawOccurrence,
-  kind: Kind,
-  opaque: boolean,
   raw: RawDocument,
   b: ReportBuilder,
 ): void {
@@ -222,8 +252,6 @@ function validateChildren(
     }
   }
 
-  if (kind !== "folder") return;
-
   let previous: number | undefined;
   let outOfOrder = false;
   let hasGap = false;
@@ -288,7 +316,13 @@ export function validateRaw(raw: RawDocument): ValidationReport {
   const b = new ReportBuilder();
 
   // Defense in depth: whole-document post-parse safe-number check.
-  checkSafeNumbers(raw.root, "", b);
+  checkSafeNumbers(raw.root, b);
+
+  const existingGuids = new Set<string>();
+  for (const occId of raw.order) {
+    const guid = raw.occurrences[occId].object.guid;
+    if (typeof guid === "string") existingGuids.add(guid);
+  }
 
   const guidMap = new Map<string, RawOccurrence[]>();
   const idMap = new Map<number, RawOccurrence[]>();
@@ -301,11 +335,30 @@ export function validateRaw(raw: RawDocument): ValidationReport {
     const obj = occ.object;
     const kind = getKindFromObject(obj);
     const opaque = kind === "opaque";
+    const isRootOcc = occId === raw.rootOccId;
     maxDepth = Math.max(maxDepth, occ.depth);
     if (opaque) b.opaqueOccIds.push(occId);
+    if (occ.depth > MAX_DOCUMENT_DEPTH) {
+      b.issue(
+        "error",
+        "depth-limit",
+        `Node depth ${occ.depth} exceeds the maximum supported depth of ${MAX_DOCUMENT_DEPTH}.`,
+        occ.path,
+        { occId },
+      );
+    }
 
     // ---- type / typeCode / opacity ----
     if (opaque) {
+      if (hasOwn(obj, "typeCode") && (typeof obj.typeCode !== "number" || !Number.isInteger(obj.typeCode))) {
+        b.issue(
+          "error",
+          "invalid-field-type",
+          'Field "typeCode" must be an integer.',
+          joinJsonPointer(occ.path, "typeCode"),
+          { occId, field: "typeCode" },
+        );
+      }
       if (!hasOwn(obj, "type")) {
         b.issue(
           "warning",
@@ -374,25 +427,49 @@ export function validateRaw(raw: RawDocument): ValidationReport {
     }
 
     // ---- guid ----
+    const rootMarker = typeof obj.root === "string" ? obj.root : undefined;
+    const fixedGuidForNode = isRootOcc
+      ? DOCUMENT_ROOT_GUID
+      : rootMarker && isBuiltinMarker(rootMarker)
+        ? BUILTIN_MARKER_TO_GUID[rootMarker]
+        : undefined;
+    const offerGuidSynthesis = (replacement: boolean) => {
+      if (fixedGuidForNode) {
+        if (existingGuids.has(fixedGuidForNode)) return; // ambiguous/unfixable fixed identity
+        b.offer(
+          "synthesize-missing-guid",
+          `Restore built-in guid ${JSON.stringify(fixedGuidForNode)}`,
+          "Restore the fixed built-in guid derived from the root marker.",
+          `Set guid = ${JSON.stringify(fixedGuidForNode)} on occurrence ${occId}`,
+          {
+            occId,
+            field: "guid",
+            params: { fixedGuid: fixedGuidForNode },
+          },
+        );
+        return;
+      }
+      b.offer(
+        "synthesize-missing-guid",
+        replacement ? "Replace invalid guid" : "Generate missing guid",
+        "Assign a fresh 12-char guid.",
+        `${replacement ? "Replace" : "Generate"} guid on occurrence ${occId}`,
+        { occId, field: "guid" },
+      );
+    };
     let guid: string | undefined;
     if (!hasOwn(obj, "guid")) {
       b.issue("error", "missing-guid", 'Required field "guid" is missing.', joinJsonPointer(occ.path, "guid"), {
         occId,
         field: "guid",
       });
-      b.offer("synthesize-missing-guid", "Generate missing guid", "Assign a fresh 12-char guid.", `Generate a new guid on occurrence ${occId}`, {
-        occId,
-        field: "guid",
-      });
+      offerGuidSynthesis(false);
     } else if (typeof obj.guid !== "string") {
       b.issue("error", "invalid-guid", 'Field "guid" must be a string.', joinJsonPointer(occ.path, "guid"), {
         occId,
         field: "guid",
       });
-      b.offer("synthesize-missing-guid", "Replace invalid guid", "Assign a fresh 12-char guid.", `Generate a new guid on occurrence ${occId}`, {
-        occId,
-        field: "guid",
-      });
+      offerGuidSynthesis(true);
     } else {
       guid = obj.guid;
       if (!GUID_RE.test(guid)) {
@@ -403,10 +480,7 @@ export function validateRaw(raw: RawDocument): ValidationReport {
           joinJsonPointer(occ.path, "guid"),
           { occId, field: "guid" },
         );
-        b.offer("synthesize-missing-guid", "Replace invalid guid", "Assign a fresh 12-char guid.", `Generate a new valid guid on occurrence ${occId}`, {
-          occId,
-          field: "guid",
-        });
+        offerGuidSynthesis(true);
       }
       const list = guidMap.get(guid);
       if (list) list.push(occ);
@@ -440,34 +514,34 @@ export function validateRaw(raw: RawDocument): ValidationReport {
       else idMap.set(id, [occ]);
     }
 
-    if (!opaque) {
-      // ---- title ----
-      if (!hasOwn(obj, "title") || typeof obj.title !== "string") {
-        b.issue("error", "invalid-title", 'Field "title" must be a string.', joinJsonPointer(occ.path, "title"), {
-          occId,
-          field: "title",
-        });
-      } else {
-        if (kind === "separator" && obj.title !== "") {
-          b.issue(
-            "error",
-            "separator-title",
-            'Separator title must be "".',
-            joinJsonPointer(occ.path, "title"),
-            { occId, field: "title" },
-          );
-        }
-        if (obj.title.length > TITLE_SOFT_WARNING_LENGTH) {
-          b.issue(
-            "warning",
-            "long-title",
-            `Title exceeds ${TITLE_SOFT_WARNING_LENGTH} characters.`,
-            joinJsonPointer(occ.path, "title"),
-            { occId, field: "title" },
-          );
-        }
+    // ---- title (common to all nodes) ----
+    if (!hasOwn(obj, "title") || typeof obj.title !== "string") {
+      b.issue("error", "invalid-title", 'Field "title" must be a string.', joinJsonPointer(occ.path, "title"), {
+        occId,
+        field: "title",
+      });
+    } else {
+      if (kind === "separator" && obj.title !== "") {
+        b.issue(
+          "error",
+          "separator-title",
+          'Separator title must be "".',
+          joinJsonPointer(occ.path, "title"),
+          { occId, field: "title" },
+        );
       }
+      if (obj.title.length > TITLE_SOFT_WARNING_LENGTH) {
+        b.issue(
+          "warning",
+          "long-title",
+          `Title exceeds ${TITLE_SOFT_WARNING_LENGTH} characters.`,
+          joinJsonPointer(occ.path, "title"),
+          { occId, field: "title" },
+        );
+      }
+    }
 
+    if (!opaque) {
       // ---- forbidden fields ----
       const forbidden: string[] =
         kind === "bookmark"
@@ -570,53 +644,53 @@ export function validateRaw(raw: RawDocument): ValidationReport {
         }
       }
 
-      // ---- index ----
-      if (!isNonNegativeSafeInt(obj.index)) {
-        b.issue("error", "invalid-index", 'Field "index" must be an integer >= 0.', joinJsonPointer(occ.path, "index"), {
-          occId,
-          field: "index",
-        });
-      }
-
-      // ---- timestamps ----
-      const dateAddedValid = isNonNegativeSafeInt(obj.dateAdded);
-      const lastModifiedValid = isNonNegativeSafeInt(obj.lastModified);
-      if (!dateAddedValid) {
-        b.issue(
-          "error",
-          "invalid-timestamp",
-          'Field "dateAdded" must be a non-negative integer (µs epoch).',
-          joinJsonPointer(occ.path, "dateAdded"),
-          { occId, field: "dateAdded" },
-        );
-      }
-      if (!lastModifiedValid) {
-        b.issue(
-          "error",
-          "invalid-timestamp",
-          'Field "lastModified" must be a non-negative integer (µs epoch).',
-          joinJsonPointer(occ.path, "lastModified"),
-          { occId, field: "lastModified" },
-        );
-      }
-      if (dateAddedValid && lastModifiedValid && (obj.lastModified as number) < (obj.dateAdded as number)) {
-        b.issue(
-          "error",
-          "timestamp-order",
-          "lastModified must be >= dateAdded.",
-          joinJsonPointer(occ.path, "lastModified"),
-          { occId, field: "lastModified" },
-        );
-      }
     }
 
-    // ---- children structure / index order (folders and opaque with children) ----
-    if (!opaque || hasOwn(obj, "children")) {
-      validateChildren(occ, kind, opaque, raw, b);
+    // ---- index (common to all nodes) ----
+    if (!isNonNegativeSafeInt(obj.index)) {
+      b.issue("error", "invalid-index", 'Field "index" must be an integer >= 0.', joinJsonPointer(occ.path, "index"), {
+        occId,
+        field: "index",
+      });
+    }
+
+    // ---- timestamps (common to all nodes) ----
+    const dateAddedValid = isNonNegativeSafeInt(obj.dateAdded);
+    const lastModifiedValid = isNonNegativeSafeInt(obj.lastModified);
+    if (!dateAddedValid) {
+      b.issue(
+        "error",
+        "invalid-timestamp",
+        'Field "dateAdded" must be a non-negative integer (µs epoch).',
+        joinJsonPointer(occ.path, "dateAdded"),
+        { occId, field: "dateAdded" },
+      );
+    }
+    if (!lastModifiedValid) {
+      b.issue(
+        "error",
+        "invalid-timestamp",
+        'Field "lastModified" must be a non-negative integer (µs epoch).',
+        joinJsonPointer(occ.path, "lastModified"),
+        { occId, field: "lastModified" },
+      );
+    }
+    if (dateAddedValid && lastModifiedValid && (obj.lastModified as number) < (obj.dateAdded as number)) {
+      b.issue(
+        "error",
+        "timestamp-order",
+        "lastModified must be >= dateAdded.",
+        joinJsonPointer(occ.path, "lastModified"),
+        { occId, field: "lastModified" },
+      );
+    }
+
+    // ---- children structure / index order (all nodes with children) ----
+    if (hasOwn(obj, "children") || occ.childrenIssue) {
+      validateChildren(occ, raw, b);
     }
 
     // ---- root marker / built-in structure checks ----
-    const isRootOcc = occId === raw.rootOccId;
     const expectedMarker = guid !== undefined ? BUILTIN_GUID_TO_MARKER[guid] : undefined;
     const hasRootField = hasOwn(obj, "root");
 
@@ -628,6 +702,15 @@ export function validateRaw(raw: RawDocument): ValidationReport {
           `Document root must have guid "${DOCUMENT_ROOT_GUID}".`,
           joinJsonPointer(occ.path, "guid"),
           { occId, field: "guid" },
+        );
+      }
+      if (kind !== "folder") {
+        b.issue(
+          "error",
+          "invalid-document-root",
+          'Document root must be a folder ("text/x-moz-place-container", typeCode 2).',
+          joinJsonPointer(occ.path, "type"),
+          { occId, field: "type" },
         );
       }
       if (obj.root !== "placesRoot") {
@@ -661,7 +744,7 @@ export function validateRaw(raw: RawDocument): ValidationReport {
             { occId, field: "guid" },
           );
         }
-        if (!opaque && kind !== "folder") {
+        if (kind !== "folder") {
           b.issue(
             "error",
             "builtin-wrong-kind",
@@ -845,19 +928,19 @@ export function validateRaw(raw: RawDocument): ValidationReport {
     }
   }
 
-  if (raw.nodeCount > 20000) {
+  if (raw.nodeCount > SOFT_NODE_COUNT_WARNING) {
     b.issue(
       "warning",
       "large-document",
-      `Document has ${raw.nodeCount} nodes (more than 20,000).`,
+      `Document has ${raw.nodeCount} nodes (more than ${SOFT_NODE_COUNT_WARNING.toLocaleString("en-US")}).`,
       "",
     );
   }
-  if (maxDepth > 15) {
+  if (maxDepth > SOFT_DEPTH_WARNING) {
     b.issue(
       "warning",
       "deep-tree",
-      `Document tree depth ${maxDepth} exceeds 15.`,
+      `Document tree depth ${maxDepth} exceeds ${SOFT_DEPTH_WARNING}.`,
       "",
     );
   }

@@ -7,7 +7,15 @@ import {
   MINIMAL_PLACES_BACKUP_JSON,
 } from "../schema/places/fixtures/minimal";
 import { serializeDocument } from "../schema/places/adapter";
-import { createRichPlacesDoc, findChild, cloneJson } from "../schema/places/fixtures/builders";
+import {
+  createRichPlacesDoc,
+  findChild,
+  cloneJson,
+  createValidPlacesDoc,
+} from "../schema/places/fixtures/builders";
+import { copyNodes, editNode } from "./operations";
+import { createOperationEnv } from "../schema/places/identity";
+import { commitHistory } from "./history";
 
 async function openStore(provider = createFakeFileProvider()) {
   const store = createAppStore(provider);
@@ -143,14 +151,17 @@ describe("application store", () => {
     expect(store.getState().view.panes.left.cursorId).toBe("menu________");
     store.getState().treeRight("left");
     expect(store.getState().view.panes.left.cursorId).toBe("KqtHyRpn9LM4");
-    expect(store.getState().view.panes.left.selection).toEqual(["KqtHyRpn9LM4"]);
+    // Cursor-only movement preserves selection/anchor (plan §6).
+    expect(store.getState().view.panes.left.selection).toEqual(["menu________"]);
 
     store.getState().treeRight("left"); // expand folder Kqt
     expect(store.getState().view.panes.left.expanded.has("KqtHyRpn9LM4")).toBe(true);
     store.getState().treeRight("left"); // move to child h0
     expect(store.getState().view.panes.left.cursorId).toBe("h0AbCdEfGh12");
+    expect(store.getState().view.panes.left.selection).toEqual(["menu________"]);
     store.getState().treeLeft("left"); // parent Kqt
     expect(store.getState().view.panes.left.cursorId).toBe("KqtHyRpn9LM4");
+    expect(store.getState().view.panes.left.selection).toEqual(["menu________"]);
     store.getState().treeEnter("left"); // collapse Kqt
     expect(store.getState().view.panes.left.expanded.has("KqtHyRpn9LM4")).toBe(false);
     store.getState().treeLeft("left"); // parent menu
@@ -265,5 +276,165 @@ describe("application store", () => {
     store.getState().quitApp();
     expect(store.getState().status?.text).toBe("Quit requested");
     expect(MINIMAL_PLACES_BACKUP_JSON).toContain("root________");
+  });
+});
+
+describe("remediation invariants", () => {
+  it("ignores stale startup/manual open completions in reverse order", async () => {
+    let resolveStartup!: (value: any) => void;
+    let resolveManual!: (value: any) => void;
+    const startupPromise = new Promise((resolve) => {
+      resolveStartup = resolve;
+    });
+    const manualPromise = new Promise((resolve) => {
+      resolveManual = resolve;
+    });
+    let manualCalled = false;
+    const provider = {
+      ...createFakeFileProvider(),
+      openStartup: () => startupPromise as Promise<any>,
+      openFile: () => {
+        manualCalled = true;
+        return manualPromise as Promise<any>;
+      },
+    };
+    const store = createAppStore(provider);
+    const startup = store.getState().openStartup();
+    expect(manualCalled).toBe(false);
+    const manual = store.getState().openFile();
+    expect(manualCalled).toBe(true);
+
+    const fileA = openedFile(
+      JSON.stringify(createValidPlacesDoc()),
+      "/virtual/manual.json",
+    );
+    const fileB = openedFile(
+      JSON.stringify(createRichPlacesDoc()),
+      "/virtual/startup.json",
+    );
+    resolveManual(fileA);
+    await manual;
+    expect(store.getState().history?.present.filePath).toBe("/virtual/manual.json");
+
+    resolveStartup(fileB);
+    await startup;
+    // Stale startup completion must not replace the newer manual open.
+    expect(store.getState().history?.present.filePath).toBe("/virtual/manual.json");
+    expect(store.getState().status?.text).toContain("Opened /virtual/manual.json");
+  });
+
+  it("blocks Save As without calling the provider when the normalized candidate is invalid", async () => {
+    const provider = createFakeFileProvider({
+      sampleContent: JSON.stringify(createRichPlacesDoc()),
+    });
+    const store = await openStore(provider);
+    const doc = store.getState().history!.present;
+    const broken = {
+      ...doc,
+      nodes: {
+        ...doc.nodes,
+        aaaaaaaaaaaa: {
+          ...doc.nodes["aaaaaaaaaaaa"],
+          raw: { ...doc.nodes["aaaaaaaaaaaa"].raw, title: 42 },
+        },
+      },
+    };
+    store.setState({ history: { ...store.getState().history!, present: broken } });
+    await store.getState().saveAsCopy();
+    expect(provider.debug.saved).toHaveLength(0);
+    expect(store.getState().status?.kind).toBe("error");
+    expect(store.getState().status?.text).toMatch(/Save As blocked/);
+  });
+
+  it("reconciles pane expanded/selection when undo has no view metadata", async () => {
+    const store = await openStore();
+    const state = store.getState();
+    const doc = state.history!.present;
+    let guidSeq = 0;
+    const env = createOperationEnv({
+      now: () => 7000,
+      nextId: doc.nextId,
+      guidGenerator: () => `c${String((guidSeq += 1)).padStart(11, "0")}`,
+    });
+    const copied = copyNodes(doc, ["KqtHyRpn9LM4"], "unfiled_____", 1, env);
+    expect(copied.ok).toBe(true);
+    if (!copied.ok) return;
+    const newId = copied.insertedIds![0];
+    const history = commitHistory(state.history!, copied.state, { label: "Copy" });
+    store.setState({
+      history,
+      view: {
+        activePane: "left",
+        panes: {
+          left: {
+            expanded: new Set([newId]),
+            selection: [newId],
+            cursorId: newId,
+            anchorId: newId,
+            scrollTop: 0,
+          },
+          right: {
+            expanded: new Set(),
+            selection: ["toolbar_____"],
+            cursorId: "toolbar_____",
+            anchorId: "toolbar_____",
+            scrollTop: 0,
+          },
+        },
+      },
+    });
+    store.getState().undo();
+    const after = store.getState().view;
+    expect(after.panes.left.expanded.has(newId)).toBe(false);
+    expect(after.panes.left.selection).not.toContain(newId);
+    expect(after.panes.left.cursorId).not.toBe(newId);
+  });
+
+  it("restores only the pane included in a partial ViewFocus", async () => {
+    const store = await openStore(
+      createFakeFileProvider({ sampleContent: JSON.stringify(createRichPlacesDoc()) }),
+    );
+    const state = store.getState();
+    const doc = state.history!.present;
+    const env = createOperationEnv({ now: () => 7000, nextId: doc.nextId });
+    const edited = editNode(doc, "aaaaaaaaaaaa", { title: "X" }, env);
+    expect(edited.ok).toBe(true);
+    if (!edited.ok) return;
+    const history = commitHistory(state.history!, edited.state, {
+      label: "Edit",
+      viewBefore: {
+        activePane: "left",
+        panes: { left: { selection: ["aaaaaaaaaaaa"], cursorId: "aaaaaaaaaaaa" } },
+      },
+    });
+    store.setState({
+      history,
+      view: {
+        activePane: "right",
+        panes: {
+          left: { expanded: new Set(["menu________"]), selection: ["aaaaaaaaaaaa"], cursorId: "aaaaaaaaaaaa", anchorId: "aaaaaaaaaaaa", scrollTop: 0 },
+          right: { expanded: new Set(["menu________"]), selection: ["toolbar_____"], cursorId: "toolbar_____", anchorId: "toolbar_____", scrollTop: 0 },
+        },
+      },
+    });
+    store.getState().undo();
+    const view = store.getState().view;
+    expect(view.panes.left.selection).toEqual(["aaaaaaaaaaaa"]);
+    // Unaffected right pane keeps the user's current selection.
+    expect(view.panes.right.selection).toEqual(["toolbar_____"]);
+    expect(view.panes.right.cursorId).toBe("toolbar_____");
+  });
+
+  it("surfaces a committed-write warning from Save As", async () => {
+    const provider = createFakeFileProvider();
+    const original = provider.saveCopy;
+    provider.saveCopy = async (content: string) => {
+      const saved = await original(content);
+      return saved ? { ...saved, warning: "directory fsync failed: injected" } : saved;
+    };
+    const store = await openStore(provider);
+    await store.getState().saveAsCopy();
+    expect(store.getState().status?.kind).toBe("warning");
+    expect(store.getState().status?.text).toMatch(/finalization|warning/i);
   });
 });

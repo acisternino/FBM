@@ -5,7 +5,14 @@ import { parseRaw } from "./raw";
 import { validateRaw } from "./validate";
 import { createOperationEnv } from "./identity";
 import { projectToDocument } from "./adapter";
-import { createValidPlacesDoc, findChild, makeBookmark } from "./fixtures/builders";
+import {
+  createValidPlacesDoc,
+  findChild,
+  makeBookmark,
+  makeFolder,
+  makeOpaque,
+  makeSeparator,
+} from "./fixtures/builders";
 
 function makeEnv(nextId = 100) {
   let guidCounter = 0;
@@ -254,4 +261,103 @@ describe("repair planner and actions", () => {
     expect(projected.rootId).toBe("root________");
     expect(Object.keys(projected.nodes)).toHaveLength(9);
   });
-});
+
+  it("enforces read-only/locked/kind guards in targeted raw field edits", () => {
+    const doc = createValidPlacesDoc();
+    const menu = findChild(doc, "menu________")!;
+    (menu.children as unknown[]).push(
+      makeFolder({ guid: "folderAaaaaa", title: "Folder A", index: 1, id: 920 }),
+      makeOpaque({ guid: "opaqueaaaaaa", title: "Opaque", index: 2, id: 921 }),
+      makeSeparator({ guid: "separator111", title: "", index: 3, id: 922 }),
+    );
+    (doc.children as unknown[]).push(
+      makeFolder({
+        guid: "tagsfolder12",
+        title: "Tags",
+        index: 4,
+        id: 923,
+        root: "tagsFolder",
+        children: [makeBookmark({ guid: "extrabm11111", index: 0, id: 924 })],
+      }),
+    );
+    const raw = parseRaw(doc);
+    const occFor = (guid: string) =>
+      raw.order.map((id) => raw.occurrences[id]).find((o) => o.object.guid === guid)!;
+
+    expect(() => applyRawFieldEdit(raw, occFor("menu________").occId, "title", "x")).toThrow(/read-only/i);
+    expect(() => applyRawFieldEdit(raw, occFor("root________").occId, "title", "x")).toThrow(/read-only/i);
+    expect(() => applyRawFieldEdit(raw, occFor("tagsfolder12").occId, "title", "x")).toThrow(/read-only/i);
+    expect(() => applyRawFieldEdit(raw, occFor("extrabm11111").occId, "title", "x")).toThrow(/read-only/i);
+    expect(() => applyRawFieldEdit(raw, occFor("opaqueaaaaaa").occId, "title", "x")).toThrow(/opaque/i);
+    expect(() => applyRawFieldEdit(raw, occFor("separator111").occId, "title", "x")).toThrow(/separator/i);
+    expect(() => applyRawFieldEdit(raw, occFor("folderAaaaaa").occId, "uri", "https://example.com/")).toThrow(/bookmark/i);
+    expect(() => applyRawFieldEdit(raw, occFor("folderAaaaaa").occId, "tags", "a")).toThrow(/bookmark/i);
+
+    const fixed = applyRawFieldEdit(raw, occFor("aaaaaaaaaaaa").occId, "title", "Fixed");
+    expect(fixed.validation.errors).toEqual([]);
+    const fixedNode = fixed.raw.order
+      .map((id) => fixed.raw.occurrences[id].object)
+      .find((o) => o.guid === "aaaaaaaaaaaa")!;
+    expect(fixedNode.title).toBe("Fixed");
+  });
+
+  it("restores a missing built-in guid only when unambiguous", () => {
+    const doc = createValidPlacesDoc();
+    const menu = findChild(doc, "menu________")!;
+    delete menu.guid;
+    let raw = parseRaw(doc);
+    let report = validateRaw(raw);
+    const menuOcc = raw.order.map((id) => raw.occurrences[id]).find((o) => o.object === menu)!;
+    const offer = report.repairOffers.find(
+      (o) => o.kind === "synthesize-missing-guid" && o.occId === menuOcc.occId,
+    );
+    expect(offer).toBeDefined();
+    expect(offer?.params?.fixedGuid).toBe("menu________");
+    const result = applyRepair(raw, offer!, makeEnv());
+    expect(result.validation.errors).toEqual([]);
+    expect(result.raw.root.children && (result.raw.root.children as Record<string, unknown>[])[0].guid).toBe("menu________");
+
+    // Ambiguous case: another occurrence already owns the fixed guid.
+    const conflictDoc = createValidPlacesDoc();
+    const menu2 = findChild(conflictDoc, "menu________")!;
+    delete menu2.guid;
+    (menu2.children as unknown[]).push(
+      makeBookmark({ guid: "menu________", title: "Squatter", uri: "https://example.com/s", index: 9, id: 925 }),
+    );
+    raw = parseRaw(conflictDoc);
+    report = validateRaw(raw);
+    const conflictOcc = raw.order.map((id) => raw.occurrences[id]).find((o) => o.object === menu2)!;
+    const offers = report.repairOffers.filter(
+      (o) => o.kind === "synthesize-missing-guid" && o.occId === conflictOcc.occId,
+    );
+    expect(offers).toHaveLength(0);
+  });
+
+  it("fails cleanly when no safe numeric id remains for repair", () => {
+    const doc = createValidPlacesDoc();
+    const menu = findChild(doc, "menu________")!;
+    const bookmark = (menu.children as Record<string, unknown>[])[0];
+    delete bookmark.id;
+    const toolbar = findChild(doc, "toolbar_____")!;
+    (toolbar.children as Record<string, unknown>[])[0].id = Number.MAX_SAFE_INTEGER;
+    const raw = parseRaw(doc);
+    const report = validateRaw(raw);
+    const offer = offerFor(report, "synthesize-missing-id");
+    expect(() => applyRepair(raw, offer, makeEnv())).toThrow(/No safe numeric id/i);
+    expect(raw.order.some((id) => raw.occurrences[id].object.id === Number.MAX_SAFE_INTEGER + 1)).toBe(false);
+  });
+
+  it("never produces function/inherited values for special guids in repair offers", () => {
+    const doc = createValidPlacesDoc();
+    const menu = findChild(doc, "menu________")!;
+    const bookmark = (menu.children as Record<string, unknown>[])[0];
+    bookmark.guid = "constructor";
+    const raw = parseRaw(doc);
+    const report = validateRaw(raw);
+    for (const offer of report.repairOffers) {
+      if (offer.params?.expectedRoot !== undefined) {
+        expect(typeof offer.params.expectedRoot).toBe("string");
+      }
+    }
+  });
+})

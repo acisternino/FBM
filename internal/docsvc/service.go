@@ -2,10 +2,16 @@ package docsvc
 
 import (
 	"errors"
+	"fmt"
 	"os"
+	"unicode/utf8"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
+
+// ErrInvalidUTF8 is returned when document bytes are not valid UTF-8, so no
+// lossy transport conversion can change content or fingerprints.
+var ErrInvalidUTF8 = errors.New("invalid UTF-8")
 
 // OpenedFile is the raw payload returned when a file is opened. Go never
 // decodes or re-encodes Content; it is raw UTF-8 bytes transported as a string.
@@ -15,10 +21,12 @@ type OpenedFile struct {
 	Fingerprint FileFingerprint `json:"fingerprint"`
 }
 
-// SavedFile describes a file written by the service.
+// SavedFile describes a file written by the service. Warning is set when the
+// write was committed but a post-rename durability/finalization step failed.
 type SavedFile struct {
 	Path        string          `json:"path"`
 	Fingerprint FileFingerprint `json:"fingerprint"`
+	Warning     string          `json:"warning,omitempty"`
 }
 
 // DocumentService is the thin file shell bound to the frontend. It only shows
@@ -64,6 +72,9 @@ func (s *DocumentService) OpenPath(path string) (*OpenedFile, error) {
 	if err != nil {
 		return nil, err
 	}
+	if !utf8.Valid(data) {
+		return nil, fmt.Errorf("%s: %w", path, ErrInvalidUTF8)
+	}
 	return &OpenedFile{
 		Path:        path,
 		Content:     string(data),
@@ -108,8 +119,19 @@ func (s *DocumentService) SaveCopy(content string) (*SavedFile, error) {
 
 // SaveCopyToPath writes content to an explicit path atomically.
 func (s *DocumentService) SaveCopyToPath(path, content string) (*SavedFile, error) {
+	if !utf8.ValidString(content) {
+		return nil, fmt.Errorf("%s: %w", path, ErrInvalidUTF8)
+	}
 	fingerprint, err := WriteFileAtomic(path, []byte(content))
 	if err != nil {
+		var committed *CommittedWriteError
+		if errors.As(err, &committed) {
+			return &SavedFile{
+				Path:        path,
+				Fingerprint: committed.Fingerprint,
+				Warning:     committed.Error(),
+			}, nil
+		}
 		return nil, err
 	}
 	return &SavedFile{Path: path, Fingerprint: fingerprint}, nil

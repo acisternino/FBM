@@ -23,9 +23,11 @@ export interface OpenedFile {
 }
 
 /**
- * SavedFile describes a file written by the service.
+ * SavedFile describes a file written by the service. Warning is set when the
+ * write was committed but a post-rename durability/finalization step failed.
  */
 export interface SavedFile {
     "path": string;
     "fingerprint": FileFingerprint;
+    "warning"?: string;
 }

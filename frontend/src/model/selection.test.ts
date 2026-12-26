@@ -118,6 +118,8 @@ describe("selection helpers", () => {
     expect(after.cursorId).toBe("ffffffffffff");
     expect(after.anchorId).toBe("ffffffffffff");
     expect(after.scrollTop).toBe(42);
+    expect(after.expanded.has("menu________")).toBe(true);
+    expect(after.expanded.has("ffffffffffff")).toBe(false);
   });
 
   it("reconciles pane state after tree changes", () => {
@@ -131,6 +133,8 @@ describe("selection helpers", () => {
     expect(after.selection).toEqual(["aaaaaaaaaaaa"]);
     expect(after.cursorId).toBe("aaaaaaaaaaaa");
     expect(after.anchorId).toBe("aaaaaaaaaaaa");
+    expect(after.expanded.has("menu________")).toBe(true);
+    expect(after.expanded.has("missingnode1")).toBe(false);
   });
 
   it("resolves cursor-based paste target to folder or parent folder, never document root", () => {

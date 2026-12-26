@@ -2,8 +2,10 @@ package docsvc
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -121,5 +123,77 @@ func TestOpenExampleReadOnly(t *testing.T) {
 	}
 	if !after.ModTime().Equal(beforeMod) || after.Size() != beforeSize {
 		t.Fatal("example fixture was modified by read-only test")
+	}
+}
+
+func TestOpenPathRejectsInvalidUTF8(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "invalid.json")
+	data := []byte(`{"title":"` + string([]byte{0xff}) + `"}`)
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewDocumentService("")
+	if _, err := svc.OpenPath(path); err == nil || !errors.Is(err, ErrInvalidUTF8) {
+		t.Fatalf("OpenPath error = %v, want ErrInvalidUTF8", err)
+	}
+}
+
+func TestOpenPathPreservesValidMultibyteAndEmoji(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "emoji.json")
+	raw := []byte("{\"title\":\"café 😀\"}\n")
+	if err := os.WriteFile(path, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewDocumentService("")
+	opened, err := svc.OpenPath(path)
+	if err != nil {
+		t.Fatalf("OpenPath: %v", err)
+	}
+	if []byte(opened.Content) == nil || !bytes.Equal([]byte(opened.Content), raw) {
+		t.Fatalf("content mismatch: %q", opened.Content)
+	}
+	if opened.Fingerprint.SHA256 != FingerprintBytes(raw, mustModTime(t, path)).SHA256 {
+		t.Fatalf("fingerprint mismatch: %+v", opened.Fingerprint)
+	}
+}
+
+func TestSaveCopyToPathRejectsInvalidUTF8(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "copy.json")
+	svc := NewDocumentService("")
+	if _, err := svc.SaveCopyToPath(target, string([]byte{0xff})); err == nil || !errors.Is(err, ErrInvalidUTF8) {
+		t.Fatalf("SaveCopyToPath error = %v, want ErrInvalidUTF8", err)
+	}
+	if _, err := os.Stat(target); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("target should not be created on invalid input: %v", err)
+	}
+}
+
+func TestSaveCopyToPathReportsCommittedWarning(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "copy.json")
+	previous := syncDirectory
+	syncDirectory = func(string) error { return errors.New("injected fsync failure") }
+	t.Cleanup(func() { syncDirectory = previous })
+
+	svc := NewDocumentService("")
+	saved, err := svc.SaveCopyToPath(target, "{\n  \"title\": \"x\"\n}\n")
+	if err != nil {
+		t.Fatalf("SaveCopyToPath returned error instead of committed warning: %v", err)
+	}
+	if saved == nil || !strings.Contains(saved.Warning, "finalization failed") {
+		t.Fatalf("saved warning = %+v", saved)
+	}
+	got, readErr := os.ReadFile(target)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if string(got) != "{\n  \"title\": \"x\"\n}\n" {
+		t.Fatalf("target content = %q", got)
+	}
+	if saved.Fingerprint.Size != int64(len(got)) {
+		t.Fatalf("fingerprint size = %d", saved.Fingerprint.Size)
 	}
 }

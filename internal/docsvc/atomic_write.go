@@ -2,16 +2,38 @@ package docsvc
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+	"time"
 )
+
+// CommittedWriteError reports a failure that happened after the atomic rename
+// already replaced the target. The new file is in place; durability or
+// post-write confirmation failed.
+type CommittedWriteError struct {
+	Path        string
+	Fingerprint FileFingerprint
+	Err         error
+}
+
+func (e *CommittedWriteError) Error() string {
+	return fmt.Sprintf("write to %s was committed but finalization failed: %v", e.Path, e.Err)
+}
+
+func (e *CommittedWriteError) Unwrap() error { return e.Err }
+
+// syncDirectory is a variable so tests can inject post-rename failures.
+var syncDirectory = syncDir
 
 // WriteFileAtomic writes data to path via a temporary file in the same
 // directory, fsync, and rename over the target. On Unix the directory is also
-// fsynced so the rename is durable. A failure leaves any existing target
-// untouched and removes the temporary file.
+// fsynced so the rename is durable. A failure before rename leaves any existing
+// target untouched and removes the temporary file. A failure after rename is
+// returned as *CommittedWriteError so callers can report the committed state
+// accurately.
 func WriteFileAtomic(path string, data []byte) (FileFingerprint, error) {
 	absPath, err := filepath.Abs(path)
 	if err != nil {
@@ -62,13 +84,30 @@ func WriteFileAtomic(path string, data []byte) (FileFingerprint, error) {
 	}
 	cleanup = false
 
-	if err := syncDir(dir); err != nil {
-		return FileFingerprint{}, err
+	fpAfter := func() FileFingerprint {
+		if info, statErr := os.Stat(absPath); statErr == nil {
+			return FingerprintBytes(data, info.ModTime())
+		}
+		return FingerprintBytes(data, time.Time{})
+	}
+
+	if err := syncDirectory(dir); err != nil {
+		fp := fpAfter()
+		return fp, &CommittedWriteError{
+			Path:        absPath,
+			Fingerprint: fp,
+			Err:         fmt.Errorf("directory fsync failed: %w", err),
+		}
 	}
 
 	info, err := os.Stat(absPath)
 	if err != nil {
-		return FileFingerprint{}, err
+		fp := fpAfter()
+		return fp, &CommittedWriteError{
+			Path:        absPath,
+			Fingerprint: fp,
+			Err:         fmt.Errorf("post-write stat failed: %w", err),
+		}
 	}
 	return FingerprintBytes(data, info.ModTime()), nil
 }

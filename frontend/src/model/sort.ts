@@ -4,8 +4,11 @@
  * raw title using an injectable collation comparator.
  */
 import type { DocumentState, DocNode, NodeId, OperationEnv, OperationResult } from "./types";
-import { friendlyLabelForMarker } from "../schema/places/kinds";
-import { touchNodeRaw } from "../schema/places/fields";
+import {
+  getDisplayName,
+  getNodeTitle,
+  touchNodeRaw,
+} from "../schema/places/adapter";
 import { isExtraRootSubtree } from "./guards";
 
 export type TitleComparator = (a: string, b: string) => number;
@@ -16,10 +19,7 @@ export function createTitleComparator(locale?: string): TitleComparator {
   return (a, b) => collator.compare(a, b);
 }
 
-export function getNodeTitle(node: DocNode | undefined): string {
-  const title = node?.raw.title;
-  return typeof title === "string" ? title : "";
-}
+export { getNodeTitle } from "../schema/places/adapter";
 
 /**
  * Pure section sort. Separator nodes (kind === "separator") stay at their
@@ -151,9 +151,7 @@ export function describeSortMessage(
 ): string {
   const folder = state.nodes[folderId];
   if (!folder) return "Sorted";
-  const label =
-    friendlyLabelForMarker(folder.raw.root) ??
-    (typeof folder.raw.title === "string" && folder.raw.title !== "" ? folder.raw.title : folderId);
+  const label = getDisplayName(folder) || folderId;
   const { items, sections } = describeFolderSections(folder.children, state.nodes);
   return `Sorted '${label}' — ${items} item${items === 1 ? "" : "s"} in ${sections} section${sections === 1 ? "" : "s"}`;
 }

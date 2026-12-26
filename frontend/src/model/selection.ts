@@ -130,7 +130,12 @@ export function reconcileCollapse(
   collapsedId: NodeId,
   expandedAfter: ReadonlySet<NodeId>,
 ): PaneState {
-  const visible = getVisibleRows(state, expandedAfter);
+  const expanded = new Set<NodeId>();
+  for (const id of expandedAfter) {
+    const node = state.nodes[id];
+    if (node && node.children.length > 0) expanded.add(id);
+  }
+  const visible = getVisibleRows(state, expanded);
   const visibleSet = new Set(visible);
   const selectedSet = new Set(pane.selection);
   const selection = visible.filter((id) => selectedSet.has(id));
@@ -140,6 +145,7 @@ export function reconcileCollapse(
   if (anchorId !== null && !visibleSet.has(anchorId)) anchorId = collapsedId;
   return {
     ...pane,
+    expanded,
     selection,
     cursorId,
     anchorId,
@@ -150,8 +156,13 @@ export function reconcileCollapse(
 export function reconcilePaneState(
   state: DocumentState,
   pane: PaneState,
-  expanded: ReadonlySet<NodeId>,
+  expandedInput: ReadonlySet<NodeId>,
 ): PaneState {
+  const expanded = new Set<NodeId>();
+  for (const id of expandedInput) {
+    const node = state.nodes[id];
+    if (node && node.children.length > 0) expanded.add(id);
+  }
   const visible = getVisibleRows(state, expanded);
   const visibleSet = new Set(visible);
   const selectedSet = new Set(pane.selection.filter((id) => visibleSet.has(id)));
@@ -160,7 +171,7 @@ export function reconcilePaneState(
   if (cursorId === null) cursorId = selection[0] ?? visible[0] ?? null;
   let anchorId = pane.anchorId !== null && visibleSet.has(pane.anchorId) ? pane.anchorId : null;
   if (anchorId === null) anchorId = cursorId;
-  return { ...pane, selection, cursorId, anchorId };
+  return { ...pane, expanded, selection, cursorId, anchorId };
 }
 
 /** Auto-expands the destination parent and selects inserted/moved nodes there. */

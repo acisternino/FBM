@@ -4,9 +4,20 @@
  * the same result.
  */
 import type { DocumentState, NodeId } from "./types";
-import { isLockedForMutation, isDescendant, isExtraRootSubtree } from "./guards";
+import {
+  exceedsMaxDepthAt,
+  getSubtreeHeight,
+  isLockedForMutation,
+  isDescendant,
+  isExtraRootSubtree,
+} from "./guards";
 import { pruneSelection } from "./selection";
-import { BUILTIN_FOLDER_ROOTS, friendlyLabelForMarker, isBuiltinFolderGuid } from "../schema/places/kinds";
+import {
+  BUILTIN_FOLDER_ROOTS,
+  getDisplayName,
+  isBuiltinFolderGuid,
+  MAX_DOCUMENT_DEPTH,
+} from "../schema/places/adapter";
 
 export type DropMode = "move" | "copy";
 export type DropZone = "before" | "after" | "into";
@@ -106,6 +117,13 @@ export function resolveDrop(
     return { ok: false, error: "Destination is not a folder." };
   }
 
+  if (exceedsMaxDepthAt(state, parentId, ids.map((id) => getSubtreeHeight(state, id)))) {
+    return {
+      ok: false,
+      error: `Drop would exceed the maximum tree depth of ${MAX_DOCUMENT_DEPTH}.`,
+    };
+  }
+
   if (mode === "move") {
     for (const builtin of BUILTIN_FOLDER_ROOTS) {
       const rootNode = state.nodes[builtin.guid];
@@ -113,8 +131,7 @@ export function resolveDrop(
       if (!rootNode.children.some((childId) => payloadSet.has(childId))) continue;
       const remaining = rootNode.children.filter((childId) => !payloadSet.has(childId));
       if (remaining.length === 0 && parentId !== builtin.guid) {
-        const label =
-          friendlyLabelForMarker(rootNode.raw.root) ?? builtin.label;
+        const label = getDisplayName(rootNode) || builtin.label;
         return { ok: false, error: `Cannot empty the built-in root "${label}".` };
       }
     }

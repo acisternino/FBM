@@ -99,9 +99,32 @@ describe("prescanJson", () => {
   });
 
   it("allows float/decimal tokens including 1.5, 1.0 and 1e-3", () => {
-    const result = prescanJson("[1.5,1.0,1e-3,0,1e3,-0.25]");
+    const result = prescanJson("[1.5,1.0,1e-3,0,1e3,-0.25,9007199254740991.0]");
     expect(result.ok).toBe(true);
     expect(result.findings).toEqual([]);
+  });
+
+  it("rejects unsafe integer-valued decimal/exponent tokens", () => {
+    for (const token of [
+      "9007199254740992.0",
+      "9007199254740993.0",
+      "1.0e20",
+      "-1.0e20",
+      "9007199254740993.5e1",
+    ]) {
+      const result = prescanJson(`{"v":${token}}`);
+      expect(result.ok, token).toBe(false);
+      expect(result.findings[0].code, token).toBe("unsafe-integer");
+      expect(result.findings[0].path).toBe("/v");
+    }
+  });
+
+  it("fails closed on extreme JSON nesting without overflowing the stack", () => {
+    const depth = 20000;
+    const text = "[".repeat(depth) + "1" + "]".repeat(depth);
+    const result = prescanJson(text);
+    expect(result.ok).toBe(false);
+    expect(result.findings.some((f) => f.code === "depth-limit")).toBe(true);
   });
 
   it("scans a 20k-node multi-MB document in a single fast pass", () => {
