@@ -1,0 +1,43 @@
+# AGENTS.md — fbm
+
+Project guidance for AI agents and contributors. Read this file and `docs/implementation-plan.md` before making changes.
+
+## Project
+
+`fbm` is a cross-platform desktop editor for **Firefox Places bookmarks-backup JSON files**, resembling a classical dual-pane file manager. The authoritative specification is [`docs/implementation-plan.md`](docs/implementation-plan.md); read it in full before coding.
+
+The example document used for manual inspection and test fixtures is `/home/andrea/Development/bookmarks-2026-12-26.json`. **Never modify it**; copy it to temporary directories when tests need a writable fixture.
+
+## Current status
+
+Repository bootstrapped with planning docs only. No application code yet. Implementation begins at **Milestone 1** (§15 of the plan) and proceeds milestone by milestone.
+
+## Working agreements
+
+- Follow the plan. The decisions in §16 (`D0`–`D14`, `SORT`, `UI`) are settled product choices. Do not silently reopen or change them; flag only real inconsistencies or risks with evidence.
+- Work one milestone at a time. Stop at each milestone boundary, run verification, commit, and report back for user review before continuing.
+- Use **Conventional Commits** for every commit, e.g. `chore: scaffold Wails project`, `feat: add Places schema adapter`, `fix: ...`, `test: ...`, `docs: ...`. Keep commits focused.
+- **Tooling requests:** the user is not a frontend specialist and some tools may be missing. Before installing system packages, global CLIs, browser binaries, or anything outside normal project-local dependencies, check what is available and ask the user with the exact command(s) needed. Do not install system dependencies silently. Node/npm project dependencies installed locally in the repo are fine.
+- Keep `README.md`, this file, and `docs/implementation-plan.md` up to date as the project evolves (especially real build/test commands once the scaffold exists).
+- No runtime network requests: bundle fonts/icons locally (inline SVGs); no CDN assets, no remote favicon fetching.
+
+## Environment baseline (verified at bootstrap)
+
+- Go 1.27.5, Node.js v24.22.3, npm 11.19.1, `wails3` v3.2.0 on `PATH`, git 2.98.0.
+- Wails v3 requires Go 1.26+, Node/npm for the frontend, and on Linux GTK4 + WebKitGTK 6.0 (Ubuntu 24.04+/Debian 13+). Run `wails3 doctor` when in doubt.
+- Frontend tooling beyond Node/npm may still be missing; check and ask before installing.
+
+## Architecture guardrails
+
+- **Frontend owns the interactive document:** normalized tree store, selection, clipboard, undo/redo, drag-and-drop, validation, repair, editing. Go is a thin file shell only.
+- **Go never decodes/re-encodes the document for business logic.** It transports raw UTF-8 bytes, shows native open/save dialogs, performs atomic save (temp → fsync → rename), mandatory unique timestamped backup before first overwrite per session/target, and SHA-256 + size/mtime fingerprint checks.
+- **Schema boundary:** `frontend/src/schema/places/` is the only code that knows the JSON shape. Pipeline: raw-text pre-scan (`prescan.ts`, fail-closed on duplicate keys / unsafe integer tokens) → `JSON.parse` → `RawDocument` occurrence tree → validation/repair → project to `DocumentState`.
+- **Drag-and-drop:** pointer-event based (dnd-kit `PointerSensor` or thin custom pointer layer), never native HTML5 DnD. Drop logic is the pure `resolveDrop(...)` function.
+- **UI:** classical minimal in-window shell (§10.1): custom menu bar, toolbar, two tree panes + resizable splitter, right collapsible inspector sidebar, single-line status bar; system light/dark via CSS variables; no native Wails application menu; no heavy component library.
+- **Preserve data fidelity:** unknown fields are kept verbatim and deep-cloned on copy; built-in roots locked; `index` normalized on save; 2-space indented UTF-8 output; copy regenerates `guid`/`id` and rewrites `place:` references to copied guids.
+
+## Verification
+
+- Tests live alongside the code or under the paths in plan §14. Test types: Vitest (pre-scan, validation, model operations), React Testing Library (components/shell), Playwright against the fake `FileProvider` (DnD, keyboard, clipboard, sorting), `go test` (file service, atomic save, backup, fingerprint).
+- Before claiming work is done: run the relevant tests and build, and state clearly what was run and what was not. Real-WebView drag-and-drop and Firefox-restore acceptance checks are manual/per-OS (plan §13).
+- Do not weaken tests or skip hooks to make checks pass; report blockers instead.
