@@ -4,7 +4,7 @@ A cross-platform desktop utility for editing **Firefox Places bookmarks-backup J
 
 > **Status:** Milestone 9 complete (Firefox restore acceptance, packaging smoke and release checklist) — all MVP milestones implemented: classical minimal application shell, dual-pane virtualized tree UI, pointer-event DnD, clipboard/undo-redo, folder sorting, editing/repair UX, full file lifecycle, real Firefox restore acceptance and Linux/cross-platform packaging smoke. Real per-OS WebView/signing checks remain manual per `docs/m9-acceptance.md`.
 
-## What it will do
+## What it does
 
 - Open uncompressed Firefox Places bookmarks backups (`.json`; compressed `.jsonlz4` is detected and rejected with a clear message).
 - Show the same tree in two independent, expandable panes with multi-selection and pointer-based drag-and-drop within and between panes.
@@ -115,10 +115,10 @@ wails3 task typecheck
 wails3 task test:e2e   # Playwright browser tests (uses system Chromium if present)
 wails3 task bench:m3   # 20k-node two-pane benchmark in headless Chromium
 wails3 task test:firefox  # real Firefox restore acceptance (disposable profiles)
-wails3 task package   # host platform packaging (see docs/m9-acceptance.md)
+wails3 task package   # host platform packaging (Linux includes AppImage; see docs/m9-acceptance.md)
 ```
 
-Playwright is configured to use `/usr/bin/chromium-browser` when present, or `PLAYWRIGHT_CHROMIUM_EXECUTABLE`, so no browser download is required on this machine. WebKit browser tests would need `npx playwright install webkit` (downloads browser binaries). Real-WebView DnD and Firefox-restore acceptance checks remain manual/per-OS (plan §13).
+Playwright is configured to use `/usr/bin/chromium-browser` when present, or `PLAYWRIGHT_CHROMIUM_EXECUTABLE`, so no browser download is required on this machine. WebKit browser tests would need `npx playwright install webkit` (downloads browser binaries). Firefox restore acceptance is automated with `wails3 task test:firefox`; real-WebView checks (notably pointer DnD and 20k-node performance) remain manual/per-OS (plan §13, checklist in [docs/m9-acceptance.md](docs/m9-acceptance.md)).
 
 ## Documentation
 
