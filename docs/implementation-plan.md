@@ -216,8 +216,8 @@ Normalization rules enforced before save (adapter hooks or serializer):
 **Section algorithm** — pure function `sortFolderChildren(children, nodes, compare)` in `model/sort.ts`:
 
 - **Separators split sections.** Separator nodes (`kind === 'separator'`, identified from node type, never from the empty title) divide the folder's child array into maximal runs of non-separator children ("sections"). Leading, trailing, and consecutive separators produce empty sections. Separators are never moved or reordered and stay at their existing indices (each section keeps its length, so separator positions are naturally unchanged).
-- **Each section is sorted independently by `title`, ascending.** No node ever crosses a separator. Non-separator kinds (bookmark, folder, opaque) belong to the section containing them; a missing/non-string title sorts as `""`.
-- **Stable sort.** Equal titles keep their original relative order. Titles are compared as stored (raw, never trimmed or case-normalized); separators stay fixed boundaries.
+- **Each section is sorted independently.** No node ever crosses a separator. Within a section, **folders come first**, followed by non-folder nodes (bookmark, opaque, etc.); each group is sorted by `title`, ascending (Firefox-like behavior). A missing/non-string title sorts as `""`.
+- **Stable sort.** Equal titles within the same group keep their original relative order. Titles are compared as stored (raw, never trimmed or case-normalized); separators stay fixed boundaries.
 - **Collation**: `Intl.Collator(locale, { numeric: true, sensitivity: 'base' })` — locale-aware, case/accent-insensitive alphabetic order with natural number ordering ("File 2" before "File 10"). Locale defaults to the UI/system locale; the comparator is injectable so unit tests use a fixed locale. (Chosen default; easy to switch to accent/case-sensitive or code-point order if preferred.)
 - **No-op cases**: empty folder, only separators, every section of length ≤ 1, or the result equals the current order → no undo entry, no dirty change, no timestamp change.
 
@@ -469,7 +469,7 @@ Each milestone ends with green tests and a runnable app (`wails3 dev`).
 | # | Decision | Confirmed outcome |
 |---|---|---|
 | UI | Shell & look | **Classical minimal shell**: in-window custom menu bar (File: Open/Save/Save As/Quit; Help: About), toolbar (Open/Save/Save As + About), two tree panes + resizable splitter, right collapsible inspector sidebar, single-line status bar; system light/dark theme, flat neutral styling, local inline SVG icons. Details §10.1. |
-| SORT | Folder sorting | **Context-menu "Sort by title" on a folder; direct children only; separators split the folder into sections, each sorted independently; separators stay fixed; persisted order; one undoable command.** Details §7.1 / §16.1. |
+| SORT | Folder sorting | **Context-menu "Sort by title" on a folder; direct children only; separators split the folder into sections, each sorted independently with folders first then non-folders by title (Firefox-like); separators stay fixed; persisted order; one undoable command.** Details §7.1 / §16.1. |
 | D0 | Document profile scope | **Firefox Places bookmarks-backup editor only.** Unknown fields and opaque nodes are preserved, but no generic JSON-tree profile in v1. |
 | D2 | Delete/create nodes | **Out of MVP.** Schema supports them for a later follow-up. |
 | D1 | Pane presentation | **Expandable tree panes**: both panes show the full document tree rooted at the document root (built-ins as top-level rows), each with independent expanded set, selection, cursor and scroll; no per-pane location/breadcrumb in MVP. |

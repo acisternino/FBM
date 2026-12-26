@@ -1012,8 +1012,8 @@ describe("Milestone 6 context menu and folder sorting store actions", () => {
     expect(doc.nodes["menu________"].children).toEqual([
       "aaaaaaaaaaaa",
       "ssssssssssss",
-      "dddddddddddd",
       "ffffffffffff",
+      "dddddddddddd",
       "bbbbbbbbbbbb",
     ]);
     expect(state.status?.text).toBe("Sorted 'Bookmarks Menu' — 4 items in 2 sections");
@@ -1032,10 +1032,10 @@ describe("Milestone 6 context menu and folder sorting store actions", () => {
     // Only moved children and the folder get timestamp bumps.
     expect(doc.nodes["bbbbbbbbbbbb"].raw.lastModified).toBeGreaterThan(1000);
     expect(doc.nodes["dddddddddddd"].raw.lastModified).toBeGreaterThan(1000);
+    expect(doc.nodes["ffffffffffff"].raw.lastModified).toBeGreaterThan(1000);
     expect(doc.nodes["menu________"].raw.lastModified).toBeGreaterThan(1000);
     expect(doc.nodes["aaaaaaaaaaaa"].raw.lastModified).toBe(1000);
     expect(doc.nodes["ssssssssssss"].raw.lastModified).toBe(1000);
-    expect(doc.nodes["ffffffffffff"].raw.lastModified).toBe(1000);
 
     store.getState().undo();
     state = store.getState();
@@ -1056,7 +1056,7 @@ describe("Milestone 6 context menu and folder sorting store actions", () => {
 
     store.getState().redo();
     state = store.getState();
-    expect(state.history!.present.nodes["menu________"].children[2]).toBe("dddddddddddd");
+    expect(state.history!.present.nodes["menu________"].children[2]).toBe("ffffffffffff");
     expect(state.view.panes.left.cursorId).toBe("bbbbbbbbbbbb");
     expect(state.view.panes.right.cursorId).toBe("dddddddddddd");
     expect(state.status?.text).toBe("Redo: Sort");

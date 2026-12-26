@@ -161,6 +161,40 @@ describe("sortFolderChildren", () => {
     expect(result).toEqual(["missing", "number", "first", "second", "third"]);
   });
 
+  it("keeps folders at the top of each section, sorted by title before non-folders", () => {
+    const nodes: Record<string, DocNode> = {};
+    const add = (id: string, title: string, kind: DocNode["kind"] = "bookmark") => {
+      nodes[id] = { id, kind, parentId: "menu", children: [], raw: { title } };
+    };
+    add("bmZ", "Zebra");
+    add("folderZ", "Zulu", "folder");
+    add("folderA", "Alpha Folder", "folder");
+    add("bmA", "Alpha");
+    add("sep", "", "separator");
+    add("folderB", "Beta Folder", "folder");
+    add("bmB", "Beta");
+    add("opaqueB", "Beta Opaque", "opaque");
+    const result = sortFolderChildren(
+      ["bmZ", "folderZ", "bmA", "folderA", "sep", "bmB", "folderB", "opaqueB"],
+      nodes,
+      createTitleComparator("en"),
+    );
+    expect(result).toEqual([
+      "folderA",
+      "folderZ",
+      "bmA",
+      "bmZ",
+      "sep",
+      "folderB",
+      "bmB",
+      "opaqueB",
+    ]);
+    // Separator index is unchanged and no folder/bookmark crosses it.
+    expect(result.indexOf("sep")).toBe(4);
+    // Second section keeps its folder first, then its non-folders by title.
+    expect(result.slice(5)).toEqual(["folderB", "bmB", "opaqueB"]);
+  });
+
   it("uses locale-aware case/accent-insensitive natural numeric collation", () => {
     const compare = createTitleComparator("en");
     expect(compare("File 2", "File 10")).toBeLessThan(0);

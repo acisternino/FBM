@@ -36,7 +36,7 @@ test("folder context menu sorts separator-delimited sections with undo/redo and 
   await expand(page, "right", MENU);
 
   const originalOrder = [MENU, AAAA, SEP, BBBB, FFFF, DDDD, "toolbar_____", UNFILED, "mobile______"];
-  const sortedOrder = [MENU, AAAA, SEP, DDDD, FFFF, BBBB, "toolbar_____", UNFILED, "mobile______"];
+  const sortedOrder = [MENU, AAAA, SEP, FFFF, DDDD, BBBB, "toolbar_____", UNFILED, "mobile______"];
   expect(await rowIds(page, "left")).toEqual(originalOrder);
   expect(await rowIds(page, "right")).toEqual(originalOrder);
 
@@ -81,6 +81,11 @@ test("folder context menu sorts separator-delimited sections with undo/redo and 
   // Separator stays fixed at index 2 and no item crossed it (Zebra stayed before).
   expect((await rowIds(page, "left"))[2]).toBe(SEP);
   expect((await rowIds(page, "left"))[1]).toBe(AAAA);
+  // Within the second section the folder (File 2) moved to the top, ahead of
+  // the alphabetically earlier bookmark titles alpha / File 10.
+  expect((await rowIds(page, "left"))[3]).toBe(FFFF);
+  expect((await rowIds(page, "left"))[4]).toBe(DDDD);
+  expect((await rowIds(page, "left"))[5]).toBe(BBBB);
   // Selection/cursor stayed attached to the same guids in both panes.
   await expect(page.getByTestId(`tree-row-left-${BBBB}`)).toHaveAttribute(
     "data-selected",

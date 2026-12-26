@@ -1,7 +1,7 @@
 /**
  * Folder sorting (plan §7.1, §16.1): direct children only, separators split
- * children into sections, each section sorted independently and stably by
- * raw title using an injectable collation comparator.
+ * children into sections, and each section sorts folders first then
+ * non-folders, stably by raw title using an injectable collation comparator.
  */
 import type { DocumentState, DocNode, NodeId, OperationEnv, OperationResult } from "./types";
 import {
@@ -24,7 +24,8 @@ export { getNodeTitle } from "../schema/places/adapter";
 /**
  * Pure section sort. Separator nodes (kind === "separator") stay at their
  * existing indices and are never moved; each maximal run of non-separators is
- * sorted independently. Stable: equal titles keep original relative order.
+ * sorted independently with folders first, then non-folders. Stable: equal
+ * titles within a group keep original relative order.
  */
 export function sortFolderChildren(
   children: readonly NodeId[],
@@ -40,8 +41,12 @@ export function sortFolderChildren(
       id,
       position,
       title: getNodeTitle(nodes[id]),
+      isFolder: nodes[id]?.kind === "folder",
     }));
     withPositions.sort((a, b) => {
+      // Firefox-like ordering: folders first within each section, then
+      // non-folder nodes, each group sorted by title. Ties stay stable.
+      if (a.isFolder !== b.isFolder) return a.isFolder ? -1 : 1;
       const cmp = compare(a.title, b.title);
       return cmp !== 0 ? cmp : a.position - b.position;
     });
