@@ -1,18 +1,13 @@
-import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { prescanJson } from "./prescan";
-
-const EXAMPLE_FILE = "/home/andrea/Development/bookmarks-2026-12-26.json";
+import { SAMPLE_JSON } from "./fixtures/sample";
 
 describe("prescanJson", () => {
-  it("passes valid JSON and the real example document", () => {
+  it("passes valid JSON and the synthetic sample document", () => {
     expect(prescanJson('{"a":1,"b":{"c":[true,false,null,"x"]}}')).toEqual({ ok: true, findings: [] });
-    if (existsSync(EXAMPLE_FILE)) {
-      const text = readFileSync(EXAMPLE_FILE, "utf8");
-      const result = prescanJson(text);
-      expect(result.findings).toEqual([]);
-      expect(result.ok).toBe(true);
-    }
+    const result = prescanJson(SAMPLE_JSON);
+    expect(result.findings).toEqual([]);
+    expect(result.ok).toBe(true);
   });
 
   it("reports duplicate keys in the same object with decoded key, pointer and position", () => {

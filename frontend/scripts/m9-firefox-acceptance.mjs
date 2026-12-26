@@ -2,14 +2,15 @@
 /**
  * Milestone 9 Firefox restore acceptance test.
  *
- * Generates representative saved outputs from the real FBM schema/model/save
+ * Generates representative saved outputs from the actual FBM schema/model/save
  * pipeline (edit, move, copy with rewritten place: ref, folder sort with
  * separators, repaired document, linearized single-line save), restores each
  * into a fresh disposable headless Firefox profile via Marionette chrome APIs,
  * exports the restored tree back out of Firefox, and verifies the imported
  * semantics.
  *
- * The example fixture is only read, never modified.
+ * The sample fixture is only read, never modified. The default is the tracked
+ * synthetic testdata/bookmarks-sample.json; FBM_EXAMPLE_PATH can override it.
  */
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -17,10 +18,12 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 
-const EXAMPLE_PATH =
-  process.env.FBM_EXAMPLE_PATH ?? "/home/andrea/Development/bookmarks-2026-12-26.json";
+const SAMPLE_PATH =
+  process.env.FBM_EXAMPLE_PATH ??
+  fileURLToPath(new URL("../../testdata/bookmarks-sample.json", import.meta.url));
 const FIREFOX_BIN = process.env.FIREFOX_BIN ?? "firefox";
 const MARIONETTE_PORT = Number(process.env.FBM_MARIONETTE_PORT ?? 2828);
 const KEEP = process.argv.includes("--keep");
@@ -233,9 +236,8 @@ function findFirstBookmarkInMenu(exportedRoot) {
 }
 
 async function main() {
-  if (!fs.existsSync(EXAMPLE_PATH)) {
-    console.log(`SKIP: example fixture not found at ${EXAMPLE_PATH}`);
-    return;
+  if (!fs.existsSync(SAMPLE_PATH)) {
+    throw new Error(`Sample fixture not found at ${SAMPLE_PATH}`);
   }
   if (FIREFOX_BIN === "firefox" && !fs.existsSync("/usr/bin/firefox")) {
     console.log("SKIP: firefox not available; set FIREFOX_BIN to override");
@@ -254,7 +256,7 @@ async function main() {
   const adapter = await server.ssrLoadModule("/src/schema/places/adapter.ts");
   const operations = await server.ssrLoadModule("/src/model/operations.ts");
   const sort = await server.ssrLoadModule("/src/model/sort.ts");
-  const exampleText = fs.readFileSync(EXAMPLE_PATH, "utf8");
+  const sampleText = fs.readFileSync(SAMPLE_PATH, "utf8");
 
   const makeEnv = (doc) =>
     adapter.createOperationEnv({
@@ -263,14 +265,14 @@ async function main() {
     });
 
   const loadFreshDoc = () => {
-    const loaded = adapter.loadPlacesBackup(exampleText);
-    assert(loaded.status === "ok", `example should load, got ${loaded.status}`);
+    const loaded = adapter.loadPlacesBackup(sampleText);
+    assert(loaded.status === "ok", `sample should load, got ${loaded.status}`);
     return loaded.document;
   };
 
   const cases = [];
 
-  // 1. Edit title/uri/tags on a real bookmark.
+  // 1. Edit title/uri/tags on a sample bookmark.
   {
     const doc = loadFreshDoc();
     const menu = doc.nodes["menu________"];
@@ -439,7 +441,7 @@ async function main() {
     cases.push({
       name: "sort-sections",
       inputPath: outputPath,
-      expectedNodeCount: 5190,
+      expectedNodeCount: Object.keys(doc.nodes).length,
       verify(exportedRoot) {
         const folder = findBookmark(exportedRoot, chosen.folderId);
         assert(folder, `sorted folder ${chosen.folderId} missing`);
@@ -470,9 +472,9 @@ async function main() {
     });
   }
 
-  // 5. Repair a damaged real document with explicit repairs + targeted URI edit.
+  // 5. Repair a damaged sample document with explicit repairs + targeted URI edit.
   {
-    const parsed = JSON.parse(exampleText);
+    const parsed = JSON.parse(sampleText);
     const menuObj = parsed.children.find((child) => child.guid === "menu________");
     let targetObj = null;
     const visitObj = (node) => {

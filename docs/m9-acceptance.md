@@ -1,5 +1,11 @@
 # Milestone 9 — Firefox restore acceptance, packaging and release checklist
 
+> **Status:** Historical acceptance record, not a current cross-OS release
+> certification. The original automated results used a local 5,190-node fixture.
+> All six Firefox cases were rerun successfully on 2026-12-26 with the tracked
+> 300-node synthetic fixture. Packaging names and hashes below are historical
+> and must be regenerated before a release. Section 4 remains a manual checklist.
+
 Date: 2026-12-26. Host used for automated checks: Fedora Linux 45 (x86_64),
 Firefox 162.0.2 (`/usr/bin/firefox`), Wails v3.2.0, Go 1.27.5, Node.js 24.22.3,
 system Chromium 159 for Playwright.
@@ -9,38 +15,40 @@ system Chromium 159 for Playwright.
 Command:
 
 ```sh
-wails3 task test:firefox          # runs: cd frontend && npm run test:firefox
+make test-firefox               # runs: cd frontend && npm run test:firefox
 # or directly:
 cd frontend && npm run test:firefox
 ```
 
-Script: `frontend/scripts/m9-firefox-acceptance.mjs`. Environment overrides:
-`FBM_EXAMPLE_PATH` (default `/home/andrea/Development/bookmarks-2026-12-26.json`),
-`FIREFOX_BIN` (default `firefox`), `FBM_MARIONETTE_PORT` (default `2828`).
-`--keep` retains the generated outputs and disposable profiles under a temp
-directory for inspection; by default the temp directory is removed.
+Script: `frontend/scripts/m9-firefox-acceptance.mjs`. The default input is the
+tracked synthetic `testdata/bookmarks-sample.json`; no personal bookmarks file
+is required. Environment overrides: `FBM_EXAMPLE_PATH` (optional alternative
+uncompressed Places backup), `FIREFOX_BIN` (default `firefox`), and
+`FBM_MARIONETTE_PORT` (default `2828`). `--keep` retains the generated outputs
+and disposable profiles under a temp directory for inspection; by default the
+temp directory is removed.
 
-The script reads the real example fixture **read-only** and generates six
+The script reads its input fixture **read-only** and generates six
 representative saved outputs through the actual FBM schema/model/save pipeline
 (`loadPlacesBackup`, `editNode`, `moveNodes`, `copyNodes`, `sortFolder`,
 `applyRepair`/`applyRawFieldEdit`, `projectToDocument`, `prepareSave`):
 
 1. **edit** — title (Unicode `✓ café 😀`), URI (`&` query chars) and canonical
-   tag edits on a real bookmark.
+   tag edits on a sample bookmark.
 2. **move** — moves a bookmark from Bookmarks Menu into Other Bookmarks.
 3. **copy-with-rewritten-place-ref** — sets a child bookmark URI to
    `place:parent=<source-folder-guid>&queryType=1`, copies the folder into Other
    Bookmarks, and verifies the copy's URI references the new folder guid while
    the source reference is unchanged.
-4. **sort-sections** — sorts a real folder containing separator-delimited
+4. **sort-sections** — sorts a sample folder containing separator-delimited
    sections (folders first, then non-folders, stable collation) and verifies the
    resulting child order and fixed separator positions.
-5. **repaired-document** — damages a real document (missing guid/id, typeCode
+5. **repaired-document** — damages a sample document (missing guid/id, typeCode
    mismatch, invalid URI/tags, missing built-in root marker), repairs it with
    explicit repair offers plus a targeted URI edit, projects it, and saves it.
-6. **linearized** — edits a real bookmark (Unicode title, `&` URI query, tags)
+6. **linearized** — edits a sample bookmark (Unicode title, `&` URI query, tags)
    and saves with the Preferences **Linearized (single line)** format through
-   `prepareSave(editor.state, "linearized")`; asserts compact single-line JSON
+   `prepareSave(edited.state, "linearized")`; asserts compact single-line JSON
    with a trailing newline and no interior newline before restoring in Firefox.
 
 Each output is restored into a **fresh disposable headless Firefox profile**
@@ -57,7 +65,25 @@ sorted child order with separators fixed, repaired identity/type/root marker,
 linearized saved content) and also re-runs FBM's load pipeline over the Firefox
 export.
 
-### Results (Firefox 162.0.2)
+### Current synthetic-fixture results (Firefox 162.0.2, 2026-12-26)
+
+| Case | Input bytes | Firefox imported bookmarks | Nodes round-tripped | Result |
+|---|---:|---:|---:|---|
+| edit | 107,309 | 268 | 300 | PASS |
+| move | 107,048 | 268 | 300 | PASS |
+| copy-with-rewritten-place-ref | 108,003 | 269 | 302 | PASS |
+| sort-sections | 107,283 | 268 | 300 | PASS |
+| repaired-document | 107,339 | 268 | 300 | PASS |
+| linearized | 67,376 | 268 | 300 | PASS |
+
+All six current cases passed using `testdata/bookmarks-sample.json`. The fixture
+is entirely synthetic, is read-only during the test, and requires no personal
+bookmarks file.
+
+### Original local-fixture results (historical)
+
+These earlier results used a local 5,190-node backup and predate the synthetic
+fixture and public-release cleanup.
 
 | Case | Input bytes | Firefox imported bookmarks | Nodes round-tripped | Result |
 |---|---:|---:|---:|---|
@@ -95,7 +121,7 @@ wails3 task linux:create:aur
 | Artifact | Size | SHA-256 | Notes |
 |---|---:|---|---|
 | `bin/FBM.deb` | 4.4 MB | `3c1279c80d961cbf070b9c6c3b3715903053428ebe04e4c1ccd64f464d6fc2eb` | `FBM 0.1.0-1 amd64`, Depends `libgtk-4-1`, `libwebkitgtk-6.0-4`; contains `/usr/local/bin/FBM`, desktop entry, 16–512 px hicolor icons |
-| `bin/FBM.rpm` | 4.5 MB | `c51063507117a72468796d3d42bca18b9ecb65376ac994393c9ee64ab164fe2c` | `FBM-0.1.0-1.x86_64`, vendor `FBM`, maintainer `Andrea Cisternino <andrea.cisternino@posteo.net>`, same payload |
+| `bin/FBM.rpm` | 4.5 MB | `c51063507117a72468796d3d42bca18b9ecb65376ac994393c9ee64ab164fe2c` | `FBM-0.1.0-1.x86_64`, vendor `FBM`, same payload |
 | `bin/FBM.pkg.tar.zst` | 4.4 MB | `a65149806a3e285d5b0e8bf95461c51c594674dffffb47c254944c17ac6e65eb` | Arch Linux package payload with same files/icons |
 
 Package metadata in `build/linux/nfpm/nfpm.yaml` now carries a concrete
@@ -281,8 +307,9 @@ Run on real **Linux (GTK4 + WebKitGTK 6.0)**, **Windows 10/11 (WebView2)** and
       it in the packaged app; expand all built-in folders in both panes; check
       load/expand responsiveness, scrolling, selection latency, memory stability,
       DnD near edges with virtualization, and undo history memory.
-- [ ] Load a copy of the real example (5,190 nodes) and spot-check counts, tags,
-      `place:` queries, separators, and round-trip save/reopen determinism.
-- [ ] Real Firefox restore smoke (`wails3 task test:firefox`) passes on the
+- [ ] Load a copy of `testdata/bookmarks-sample.json` (300 synthetic nodes) and
+      spot-check counts, tags, `place:` queries, separators, and round-trip
+      save/reopen determinism; optionally repeat with a local real backup.
+- [ ] Real Firefox restore smoke (`make test-firefox`) passes on the
       release host with its installed Firefox; optionally import saved outputs
       via Firefox Library → Import and Backup → Restore → Choose File.

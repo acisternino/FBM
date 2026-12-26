@@ -28,6 +28,10 @@ interface.
 
 Target platforms: Windows, macOS and Linux (no mobile).
 
+**Status:** Early 0.1.0 preview. Node deletion/creation is not implemented, and
+real-WebView and per-OS packaging validation is still in progress (see the
+[acceptance and release checklist](docs/m9-acceptance.md)).
+
 ## Screenshots
 
 **Light theme**
@@ -171,6 +175,10 @@ The top-level `Makefile` is a thin wrapper around `Taskfile.yml`; direct
 AppImage packaging tools on first use. `make dmg` requires macOS; signing and
 notarization remain separate steps (see [docs/m9-acceptance.md](docs/m9-acceptance.md)).
 
+Tests and Firefox acceptance use the synthetic `testdata/bookmarks-sample.json`;
+no personal bookmarks file is required. `FBM_EXAMPLE_PATH` can select another
+uncompressed backup for an optional Firefox acceptance run.
+
 Playwright uses `/usr/bin/chromium-browser` when present (or
 `PLAYWRIGHT_CHROMIUM_EXECUTABLE`), so no browser download is required.
 Real-WebView and per-OS signing/packaging checks remain manual; see
@@ -183,8 +191,8 @@ Real-WebView and per-OS signing/packaging checks remain manual; see
 - [Development milestones and implementation notes](docs/milestones.md) —
   historical per-milestone implementation details and verification notes.
 - [Acceptance, packaging and release checklist](docs/m9-acceptance.md) —
-  Firefox restore results, packaging smoke, signing/notarization and per-OS
-  manual checks.
+  historical results, current synthetic-fixture Firefox acceptance, and the
+  remaining signing/notarization and per-OS manual checks.
 - [Drag-and-drop WebView evaluation](docs/dnd-spike.md) — real-WebView findings
   and the chosen pointer-event approach.
 - [20k-node benchmark](docs/m3-benchmark.md) — virtualization measurements.

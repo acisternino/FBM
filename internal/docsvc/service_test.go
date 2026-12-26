@@ -5,11 +5,19 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
 
-const examplePath = "/home/andrea/Development/bookmarks-2026-12-26.json"
+func sampleFixturePath(t *testing.T) string {
+	t.Helper()
+	_, filename, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("could not locate test source file")
+	}
+	return filepath.Join(filepath.Dir(filename), "..", "..", "testdata", "bookmarks-sample.json")
+}
 
 func TestOpenPathRoundTripsRawBytes(t *testing.T) {
 	dir := t.TempDir()
@@ -94,18 +102,19 @@ func TestOpenStartupBehavior(t *testing.T) {
 	}
 }
 
-func TestOpenExampleReadOnly(t *testing.T) {
-	info, err := os.Stat(examplePath)
+func TestOpenSampleReadOnly(t *testing.T) {
+	path := sampleFixturePath(t)
+	info, err := os.Stat(path)
 	if err != nil {
-		t.Skipf("example fixture not available: %v", err)
+		t.Fatalf("sample fixture not available: %v", err)
 	}
 	beforeMod := info.ModTime()
 	beforeSize := info.Size()
 
 	svc := NewDocumentService("")
-	opened, err := svc.OpenPath(examplePath)
+	opened, err := svc.OpenPath(path)
 	if err != nil {
-		t.Fatalf("OpenPath(example): %v", err)
+		t.Fatalf("OpenPath(sample): %v", err)
 	}
 	if opened.Fingerprint.Size != beforeSize {
 		t.Fatalf("size = %d, want %d", opened.Fingerprint.Size, beforeSize)
@@ -113,16 +122,16 @@ func TestOpenExampleReadOnly(t *testing.T) {
 	if len(opened.Content) != int(beforeSize) {
 		t.Fatalf("content length = %d, want %d", len(opened.Content), beforeSize)
 	}
-	if !bytes.Contains([]byte(opened.Content), []byte(`"guid":"root________"`)) {
-		t.Fatal("example content missing expected root guid")
+	if !bytes.Contains([]byte(opened.Content), []byte(`"root________"`)) {
+		t.Fatal("sample content missing expected root guid")
 	}
 
-	after, err := os.Stat(examplePath)
+	after, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !after.ModTime().Equal(beforeMod) || after.Size() != beforeSize {
-		t.Fatal("example fixture was modified by read-only test")
+		t.Fatal("sample fixture was modified by read-only test")
 	}
 }
 

@@ -1,4 +1,3 @@
-import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { DocumentState } from "../../model/types";
 import {
@@ -30,32 +29,33 @@ import {
   makeFolder,
   makeOpaque,
 } from "./fixtures/builders";
+import {
+  SAMPLE_JSON,
+  SAMPLE_KIND_COUNTS,
+  SAMPLE_NEXT_ID,
+  SAMPLE_NODE_COUNT,
+} from "./fixtures/sample";
 
-const EXAMPLE_FILE = "/home/andrea/Development/bookmarks-2026-12-26.json";
-
-function loadExample(): LoadPlacesOk | null {
-  if (!existsSync(EXAMPLE_FILE)) return null;
-  const text = readFileSync(EXAMPLE_FILE, "utf8");
-  const result = loadPlacesBackup(text);
+function loadSample(): LoadPlacesOk {
+  const result = loadPlacesBackup(SAMPLE_JSON);
   expect(result.status).toBe("ok");
   return result as LoadPlacesOk;
 }
 
 describe("Places adapter pipeline", () => {
-  it("loads the real example into a normalized DocumentState", () => {
-    const loaded = loadExample();
-    if (!loaded) return;
+  it("loads the synthetic sample into a normalized DocumentState", () => {
+    const loaded = loadSample();
     const doc = loaded.document;
     expect(loaded.validation.errors).toEqual([]);
     expect(loaded.validation.warnings.map((w) => w.code)).toContain("index-gap");
     expect(doc.rootId).toBe("root________");
-    expect(Object.keys(doc.nodes)).toHaveLength(5190);
+    expect(Object.keys(doc.nodes)).toHaveLength(SAMPLE_NODE_COUNT);
     const kinds = Object.values(doc.nodes).reduce<Record<string, number>>((acc, node) => {
       acc[node.kind] = (acc[node.kind] ?? 0) + 1;
       return acc;
     }, {});
-    expect(kinds).toEqual({ folder: 214, bookmark: 4712, separator: 264 });
-    expect(doc.nextId).toBe(8150);
+    expect(kinds).toEqual(SAMPLE_KIND_COUNTS);
+    expect(doc.nextId).toBe(SAMPLE_NEXT_ID);
     expect(doc.repairMode).toBe(false);
     expect(getChildren(doc, "root________")).toEqual([
       "menu________",
@@ -163,9 +163,8 @@ describe("Places adapter pipeline", () => {
     if (jsonlz4.status === "not-loadable") expect(jsonlz4.stage).toBe("compressed");
   });
 
-  it("serializes the example deterministically with normalized indexes and 2-space indentation", () => {
-    const loaded = loadExample();
-    if (!loaded) return;
+  it("serializes the synthetic sample deterministically with normalized indexes and 2-space indentation", () => {
+    const loaded = loadSample();
     const { document } = loaded;
     const candidate = buildNormalizedCandidate(document);
     const rootChildren = candidate.children as Record<string, unknown>[];
@@ -186,8 +185,8 @@ describe("Places adapter pipeline", () => {
     const validation = validateRaw(reparsed);
     expect(validation.errors).toEqual([]);
     const reprojected = projectToDocument(reparsed);
-    expect(Object.keys(reprojected.nodes)).toHaveLength(5190);
-    expect(reprojected.nextId).toBe(8150);
+    expect(Object.keys(reprojected.nodes)).toHaveLength(SAMPLE_NODE_COUNT);
+    expect(reprojected.nextId).toBe(SAMPLE_NEXT_ID);
     expect(serializeDocument(reprojected)).toBe(serialized);
 
     const prep = prepareSave(document);

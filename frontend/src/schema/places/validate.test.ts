@@ -1,4 +1,3 @@
-import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { ValidationReport } from "../../model/types";
 import { parseRaw } from "./raw";
@@ -13,8 +12,7 @@ import {
   makeOpaqueWithoutType,
   makeSeparator,
 } from "./fixtures/builders";
-
-const EXAMPLE_FILE = "/home/andrea/Development/bookmarks-2026-12-26.json";
+import { SAMPLE_JSON, SAMPLE_NODE_COUNT } from "./fixtures/sample";
 
 function check(doc: unknown): ValidationReport {
   return validateRaw(parseRaw(doc));
@@ -32,11 +30,10 @@ describe("validateRaw", () => {
     expect(report.opaqueOccIds).toEqual([]);
   });
 
-  it("validates the real example document with 0 errors and root index-gap warning", () => {
-    if (!existsSync(EXAMPLE_FILE)) return;
-    const parsed = JSON.parse(readFileSync(EXAMPLE_FILE, "utf8")) as Record<string, unknown>;
+  it("validates the synthetic sample document with 0 errors and root index-gap warning", () => {
+    const parsed = JSON.parse(SAMPLE_JSON) as Record<string, unknown>;
     const raw = parseRaw(parsed);
-    expect(raw.nodeCount).toBe(5190);
+    expect(raw.nodeCount).toBe(SAMPLE_NODE_COUNT);
     const report = validateRaw(raw);
     expect(report.errors).toEqual([]);
     expect(report.warnings.map((w) => w.code)).toContain("index-gap");

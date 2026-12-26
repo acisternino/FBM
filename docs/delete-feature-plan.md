@@ -1,6 +1,6 @@
 # Implementation change plan — Delete key / delete operation
 
-Status: **ready for review and hand-off to an implementation subagent**; no application code has been implemented yet.
+Status: **proposal only — not implemented and not part of the current MVP**; no application code has been implemented.
 Repository: this project checkout (Wails v3 + Go shell + React/TypeScript frontend).
 
 ## 1. Goal
@@ -15,7 +15,7 @@ Add an undoable **Delete** operation triggered by the `Delete` key:
 - On macOS, a tree-focused `Backspace` also triggers Delete (in addition to `Delete`).
 - Dangling `place:` references are left untouched and documented, with a non-blocking warning where practical.
 
-This intentionally reopens settled decision **D2** for delete only: delete is now in scope; node creation remains out of scope.
+If approved, this proposal would reopen settled decision **D2** for delete only. Until then, D2 remains unchanged: delete and node creation are outside the current MVP.
 
 ## 2. Settled decisions for this change
 
