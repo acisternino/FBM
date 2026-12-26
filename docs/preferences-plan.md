@@ -1,6 +1,8 @@
 # Implementation change plan — Preferences
 
 Status: **implemented 2026-12-26**. Implementation followed this plan end-to-end; implementation-level clarifications: Go `SavePreferences` rejects invalid UTF-8 only (semantic JSON validation remains in the frontend), malformed/non-object preferences JSON returns defaults + warning, save-conflict resolution retains the prepared save format, and App bootstrap now waits for preference loading before rendering the shell.
+
+**Post-implementation addendum**: `appearance.theme` is no longer merely reserved — Preferences → Appearance now offers a Theme select (System default / Light / Dark) that applies the app-owned Slate & Indigo light/dark palettes live via `html[data-theme]` + `color-scheme` and persists. System follows the OS `prefers-color-scheme` live; Light/Dark override it. See `docs/implementation-plan.md` §10.1 and `README.md`; the theme notes below are historical and superseded.
 Repository: `/home/andrea/Development/private/fbm` (Wails v3 + Go shell + React/TypeScript frontend).
 
 ## 1. Goal

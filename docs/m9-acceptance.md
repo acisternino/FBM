@@ -119,7 +119,7 @@ the linuxdeploy AppImage is executed with `--appimage-extract-and-run`.
 
 | Artifact | Size | SHA-256 | Notes |
 |---|---:|---|---|
-| `bin/fbm-x86_64.AppImage` | 103 MB | `bb804380c6c5e3530c1580714794bec11bf13d8bcc8c6e3a10481201497dab66` | ELF x86-64 type-2 AppImage; staging AppDir 293 MB under the git-ignored `build/linux/appimage/build/`; `./bin/fbm-x86_64.AppImage --appimage-version` confirms the runtime starts. |
+| `bin/fbm-x86_64.AppImage` | 103 MB | `8176705afc5107090f7873be56e16fc2ac01cda359580a91341d2bb500c79d95` | ELF x86-64 type-2 AppImage; rebuilt on 2026-12-26 after the Preferences/Slate & Indigo theme UI refresh; staging AppDir 293 MB under the git-ignored `build/linux/appimage/build/`; `./bin/fbm-x86_64.AppImage --appimage-version` confirms the runtime starts. |
 
 The AppImage was built on Fedora 45; portability still depends on bundled
 libraries and the host glibc baseline. Full GUI launch is covered by the manual
@@ -218,14 +218,18 @@ Run on real **Linux (GTK4 + WebKitGTK 6.0)**, **Windows 10/11 (WebView2)** and
       validation badge/panel, repair mode actions/undo/redo all work.
 - [ ] File → Preferences… and `Ctrl/Cmd+,` open the modal Preferences dialog
       with stacked Appearance and File saving group boxes (no tabs); toolbar is
-      unchanged; Esc/backdrop/Close/focus trap/focus restore work; the reserved
-      theme preference has no UI control.
+      unchanged; Esc/backdrop/Close/focus trap/focus restore work.
+- [ ] Theme select (System / Light / Dark) applies live and persists: System
+      follows the OS light/dark appearance (including live OS switches), while
+      Light/Dark force the Slate & Indigo palettes; both palettes are app-owned
+      (no OS accent import). Native window title-bar chrome still follows the OS
+      when manually overridden.
 - [ ] UI font-size presets Small 12 / Compact 13 / Default 14 / Large 16 /
       Extra large 18 px apply live to typography and tree virtualization row
       height (12/13/14/16/18 → 22/24/26/30/33 px), persist across restart, and
       look correct (no clipped text/dialogs/status) at 900×560 and 1200×760 in
-      light and dark themes. Preferences load before the shell renders (no
-      font-size flash).
+      both light and dark palettes. Preferences load before the shell renders
+      (no font-size flash).
 - [ ] Save format Indented (default) and Linearized (single line) apply to the
       next Save/Save As only; changing it does not rewrite or mark the current
       document modified; clean same-path Save remains a no-op; Save As status is

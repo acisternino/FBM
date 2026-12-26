@@ -84,11 +84,13 @@ import {
   DEFAULT_PREFERENCES,
   isFontSizePreset,
   isSaveFormat,
+  isThemePreference,
   parsePreferences,
   serializePreferences,
   type FontSizePreset,
   type Preferences,
   type SaveFormat,
+  type ThemePreference,
 } from "./preferences";
 import { applyPreferencesToDocument } from "../ui/preferencesApply";
 
@@ -226,6 +228,7 @@ export interface AppStoreState {
   openPreferences(): void;
   closePreferences(): void;
   setFontSize(fontSize: FontSizePreset): Promise<void>;
+  setTheme(theme: ThemePreference): Promise<void>;
   setSaveFormat(format: SaveFormat): Promise<void>;
   setInspectorOpen(open: boolean): void;
   setInspectorWidth(width: number): void;
@@ -1126,6 +1129,19 @@ export function createAppStore(provider: FileProvider) {
         const preferences: Preferences = {
           ...state.preferences,
           appearance: { ...state.preferences.appearance, fontSize },
+        };
+        applyPreferencesToDocument(preferences);
+        set({ preferences });
+        return persistPreferences(preferences);
+      },
+
+      setTheme(theme) {
+        if (!isThemePreference(theme)) return Promise.resolve();
+        const state = get();
+        if (state.preferences.appearance.theme === theme) return Promise.resolve();
+        const preferences: Preferences = {
+          ...state.preferences,
+          appearance: { ...state.preferences.appearance, theme },
         };
         applyPreferencesToDocument(preferences);
         set({ preferences });

@@ -67,11 +67,11 @@ test("Preferences dialog scales the UI live and applies linearized Save As", asy
     .poll(() => page.evaluate(() => document.activeElement?.getAttribute("data-testid")))
     .toBe("menu-trigger-file");
 
-  // Shortcut opens from the tree; the reserved theme has no UI control.
+  // Shortcut opens from the tree; the Theme control is available in Appearance.
   await page.getByTestId("pane-left").getByRole("tree").focus();
   await page.keyboard.press("Control+,");
   await expect(dialog).toBeVisible();
-  await expect(page.getByText(/theme/i)).toHaveCount(0);
+  await expect(page.getByTestId("preferences-theme")).toHaveValue("system");
   // Focus trap stays inside the dialog.
   await page.keyboard.press("Shift+Tab");
   await expect
@@ -142,6 +142,7 @@ test("loads seeded preferences at bootstrap and warns on malformed preferences",
   await expect(page.getByTestId("app-shell")).toBeVisible();
   expect(await cssVariable(page, "--font-size-ui")).toBe("18px");
   expect(await cssVariable(page, "--row-height")).toBe("33px");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
 
   await page.getByTestId("toolbar-open").focus();
   await page.keyboard.press("Control+,");
@@ -170,4 +171,49 @@ test("malformed preferences fall back to defaults with a warning", async ({ page
   );
   expect(await cssVariable(page, "--font-size-ui")).toBe("14px");
   expect(await cssVariable(page, "--row-height")).toBe("26px");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+});
+
+test("Theme preference switches live between system, light and dark and persists", async ({
+  page,
+}) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await openApp(page);
+  // Default "system" resolves to the emulated OS dark scheme.
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+
+  await page.getByTestId("toolbar-open").focus();
+  await page.keyboard.press("Control+,");
+  const theme = page.getByTestId("preferences-theme");
+  await expect(theme).toHaveValue("system");
+
+  // Explicit light overrides the dark OS preference.
+  await theme.selectOption("light");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await expect
+    .poll(() =>
+      page.evaluate(() => JSON.parse(window.__FBM_FAKE__!.readPreferences()!).appearance.theme),
+    )
+    .toBe("light");
+  await expect(page.getByTestId("preferences-preview")).toBeVisible();
+
+  // Explicit dark.
+  await theme.selectOption("dark");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect
+    .poll(() =>
+      page.evaluate(() => JSON.parse(window.__FBM_FAKE__!.readPreferences()!).appearance.theme),
+    )
+    .toBe("dark");
+
+  // Back to system: follows the OS preference live when it changes.
+  await theme.selectOption("system");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await expect
+    .poll(() =>
+      page.evaluate(() => JSON.parse(window.__FBM_FAKE__!.readPreferences()!).appearance.theme),
+    )
+    .toBe("system");
 });

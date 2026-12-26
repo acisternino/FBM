@@ -78,7 +78,7 @@ describe("Milestone 3 application shell", () => {
       "Select a single item to edit",
     );
     expect(screen.queryByTestId("validation-badge")).not.toBeInTheDocument();
-    expect(document.title).toBe("fbm");
+    await waitFor(() => expect(document.title).toBe("fbm"));
   });
 
   it("opens a document and shows friendly built-in labels, stats, counts and title", async () => {
@@ -850,7 +850,8 @@ describe("Milestone 3 application shell", () => {
     expect(css).toContain("--bg:");
     expect(css).toContain("--surface:");
     expect(css).toContain("--accent:");
-    expect(css).toContain("@media (prefers-color-scheme: dark)");
+    expect(css).toContain(":root[data-theme=\"light\"]");
+    expect(css).toContain(":root[data-theme=\"dark\"]");
     expect(css).toContain("--row-height:");
     expect(css).toContain("--font-size-ui: 14px;");
     expect(css).toContain("font-size: var(--font-size-ui);");
@@ -903,6 +904,13 @@ describe("Preferences dialog", () => {
       "Large (16 px)",
       "Extra large (18 px)",
     ]);
+    const themeSelect = screen.getByLabelText("Theme") as HTMLSelectElement;
+    expect(themeSelect).toHaveValue("system");
+    expect(Array.from(themeSelect.options).map((option) => option.textContent)).toEqual([
+      "System",
+      "Light",
+      "Dark",
+    ]);
     expect(screen.getByTestId("preferences-preview")).toHaveTextContent(
       "Preview: Bookmarks Menu · 5,190 nodes",
     );
@@ -918,7 +926,9 @@ describe("Preferences dialog", () => {
       ),
     ).toBeInTheDocument();
 
-    // Focus trap cycles select -> checked radio -> Close -> select.
+    // Focus trap cycles font select -> theme select -> checked radio -> Close -> font select.
+    await user.keyboard("{Tab}");
+    expect(document.activeElement).toBe(themeSelect);
     await user.keyboard("{Tab}");
     expect(document.activeElement).toBe(indented);
     await user.keyboard("{Tab}");
@@ -976,6 +986,18 @@ describe("Preferences dialog", () => {
     expect(document.documentElement.style.getPropertyValue("--row-height")).toBe("33px");
     await waitFor(() => {
       expect(JSON.parse(provider.debug.readPreferences()!).appearance.fontSize).toBe(18);
+    });
+
+    // Theme applies live and persists; explicit dark/light override the OS.
+    await user.selectOptions(screen.getByTestId("preferences-theme"), "dark");
+    expect(document.documentElement).toHaveAttribute("data-theme", "dark");
+    await waitFor(() => {
+      expect(JSON.parse(provider.debug.readPreferences()!).appearance.theme).toBe("dark");
+    });
+    await user.selectOptions(screen.getByTestId("preferences-theme"), "light");
+    expect(document.documentElement).toHaveAttribute("data-theme", "light");
+    await waitFor(() => {
+      expect(JSON.parse(provider.debug.readPreferences()!).appearance.theme).toBe("light");
     });
 
     await user.click(screen.getByTestId("preferences-save-format-linearized"));

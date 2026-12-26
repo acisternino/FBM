@@ -3,7 +3,14 @@ import {
   FONT_SIZE_PRESETS,
   type FontSizePreset,
   type SaveFormat,
+  type ThemePreference,
 } from "../model/preferences";
+
+const THEME_OPTIONS: readonly { value: ThemePreference; label: string }[] = [
+  { value: "system", label: "System" },
+  { value: "light", label: "Light" },
+  { value: "dark", label: "Dark" },
+];
 import { useAppStore, useAppStoreApi } from "./AppStoreContext";
 
 function getFocusableElements(container: HTMLElement | null): HTMLElement[] {
@@ -106,6 +113,25 @@ export function PreferencesDialog() {
               {FONT_SIZE_PRESETS.map((preset) => (
                 <option key={preset.value} value={preset.value}>
                   {preset.label} ({preset.px} px)
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="preferences-field">
+            <label htmlFor="preferences-theme">Theme</label>
+            <select
+              id="preferences-theme"
+              data-testid="preferences-theme"
+              value={preferences.appearance.theme}
+              onChange={(event) => {
+                void store
+                  .getState()
+                  .setTheme(event.target.value as ThemePreference);
+              }}
+            >
+              {THEME_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
                 </option>
               ))}
             </select>

@@ -1703,6 +1703,7 @@ describe("preferences store state", () => {
       save: { format: "linearized" },
     });
     expect(state.status).toBeNull();
+    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
   });
 
   it("falls back to defaults with a non-blocking warning on malformed or failed reads", async () => {
@@ -1732,7 +1733,7 @@ describe("preferences store state", () => {
     expect(failing.getState().status?.kind).toBe("warning");
   });
 
-  it("persists font-size and save-format changes without touching history or dirty state", async () => {
+  it("persists font-size, theme and save-format changes without touching history or dirty state", async () => {
     const provider = createFakeFileProvider();
     const store = await openStore(provider);
     const historyBefore = store.getState().history;
@@ -1742,6 +1743,14 @@ describe("preferences store state", () => {
     expect(store.getState().preferences.appearance.fontSize).toBe(16);
     expect(JSON.parse(provider.debug.readPreferences()!) as Preferences).toMatchObject({
       appearance: { fontSize: 16, theme: "system" },
+      save: { format: "indented" },
+    });
+
+    await store.getState().setTheme("dark");
+    expect(store.getState().preferences.appearance.theme).toBe("dark");
+    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+    expect(JSON.parse(provider.debug.readPreferences()!) as Preferences).toMatchObject({
+      appearance: { fontSize: 16, theme: "dark" },
       save: { format: "indented" },
     });
 
@@ -1758,8 +1767,15 @@ describe("preferences store state", () => {
     // No-op changes do not write again.
     const savedBefore = provider.debug.readPreferences();
     await store.getState().setFontSize(16);
+    await store.getState().setTheme("dark");
     await store.getState().setSaveFormat("linearized");
     expect(provider.debug.readPreferences()).toBe(savedBefore);
+
+    await store.getState().setTheme("light");
+    expect(store.getState().preferences.appearance.theme).toBe("light");
+    expect(document.documentElement.getAttribute("data-theme")).toBe("light");
+    expect(store.getState().history).toBe(historyBefore);
+    expect(isAppDirty(store.getState())).toBe(false);
   });
 
   it("keeps applied values on persistence failure and clears the error on later success", async () => {
@@ -1796,10 +1812,16 @@ describe("preferences store state", () => {
     expect(store.getState().preferences.appearance.fontSize).toBe(13);
     expect(document.documentElement.style.getPropertyValue("--font-size-ui")).toBe("13px");
     expect(document.documentElement.style.getPropertyValue("--row-height")).toBe("24px");
+    expect(document.documentElement.getAttribute("data-theme")).toBe("light");
 
     await store.getState().setFontSize(18);
     expect(document.documentElement.style.getPropertyValue("--font-size-ui")).toBe("18px");
     expect(document.documentElement.style.getPropertyValue("--row-height")).toBe("33px");
+
+    await store.getState().setTheme("dark");
+    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+    await store.getState().setTheme("system");
+    expect(document.documentElement.getAttribute("data-theme")).toBe("light");
 
     await store.getState().setFontSize(12);
     expect(document.documentElement.style.getPropertyValue("--font-size-ui")).toBe("12px");
