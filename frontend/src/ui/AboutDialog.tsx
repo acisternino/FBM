@@ -51,14 +51,14 @@ export function AboutDialog() {
         data-testid="about-dialog"
         tabIndex={-1}
       >
-        <h2 id="about-title">fbm</h2>
+        <h2 id="about-title">FBM</h2>
         <p className="about-version">Version 0.1.0</p>
         <p className="about-description">
           Editor for Firefox Places bookmarks-backup JSON files.
         </p>
         <p className="about-credits">
-          Built with Wails, React and TypeScript. License TBD.
-          <br />© 2026 fbm contributors
+          Built with Wails, React and TypeScript. Released under the MIT License.
+          <br />© 2026 Andrea Cisternino
         </p>
         <div className="modal-actions">
           <button

@@ -31,7 +31,7 @@ export function AppShell() {
 
   useEffect(() => {
     const basename = filePath ? filePath.split(/[\\/]/).pop() || filePath : "";
-    const title = `fbm${basename ? ` — ${basename}` : ""}${dirty ? " ●" : ""}`;
+    const title = `FBM${basename ? ` — ${basename}` : ""}${dirty ? " ●" : ""}`;
     setWindowTitle(title);
   }, [filePath, dirty]);
 

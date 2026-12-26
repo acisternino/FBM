@@ -21,7 +21,7 @@ Script: `frontend/scripts/m9-firefox-acceptance.mjs`. Environment overrides:
 directory for inspection; by default the temp directory is removed.
 
 The script reads the real example fixture **read-only** and generates six
-representative saved outputs through the actual fbm schema/model/save pipeline
+representative saved outputs through the actual FBM schema/model/save pipeline
 (`loadPlacesBackup`, `editNode`, `moveNodes`, `copyNodes`, `sortFolder`,
 `applyRepair`/`applyRawFieldEdit`, `projectToDocument`, `prepareSave`):
 
@@ -54,7 +54,7 @@ BookmarkJSONUtils.exportToFile(exportedPath, { compress: false })
 The script then verifies the Firefox-exported tree (node count, built-in roots,
 edited values/tags, moved parent, copied folder/rewritten place URI, exact
 sorted child order with separators fixed, repaired identity/type/root marker,
-linearized saved content) and also re-runs fbm's load pipeline over the Firefox
+linearized saved content) and also re-runs FBM's load pipeline over the Firefox
 export.
 
 ### Results (Firefox 162.0.2)
@@ -70,15 +70,15 @@ export.
 
 Notes:
 
-- All fbm-saved inputs pass fbm validation with zero errors and are accepted by
+- All FBM-saved inputs pass FBM validation with zero errors and are accepted by
   Firefox's real importer, including the linearized single-line output (about
   half the byte size of the indented outputs); the example fixture is never modified (SHA-256
   `ab3b48b5d483782256b9a8a8fd91324fb9cb9b849a5c7ddb10c8403292ebed19`).
 - Known Firefox quirk observed: after `replace: true` restore in a fresh
   profile, Firefox's own `exportToFile` updates built-in root `dateAdded` to the
   restore time while keeping the historical `lastModified`, which triggers
-  fbm's strict `timestamp-order` check if Firefox's re-export is loaded back
-  into fbm. This does not affect fbm-saved inputs or Firefox restore; the
+  FBM's strict `timestamp-order` check if Firefox's re-export is loaded back
+  into FBM. This does not affect FBM-saved inputs or Firefox restore; the
   acceptance script tolerates only that known exporter quirk when validating
   Firefox's export and still checks every semantic probe and other error class.
 
@@ -94,9 +94,9 @@ wails3 task linux:create:aur
 
 | Artifact | Size | SHA-256 | Notes |
 |---|---:|---|---|
-| `bin/fbm.deb` | 4.4 MB | `3c1279c80d961cbf070b9c6c3b3715903053428ebe04e4c1ccd64f464d6fc2eb` | `fbm 0.1.0-1 amd64`, Depends `libgtk-4-1`, `libwebkitgtk-6.0-4`; contains `/usr/local/bin/fbm`, desktop entry, 16–512 px hicolor icons |
-| `bin/fbm.rpm` | 4.5 MB | `c51063507117a72468796d3d42bca18b9ecb65376ac994393c9ee64ab164fe2c` | `fbm-0.1.0-1.x86_64`, vendor `fbm`, maintainer `Andrea Cisternino <andrea.cisternino@posteo.net>`, same payload |
-| `bin/fbm.pkg.tar.zst` | 4.4 MB | `a65149806a3e285d5b0e8bf95461c51c594674dffffb47c254944c17ac6e65eb` | Arch Linux package payload with same files/icons |
+| `bin/FBM.deb` | 4.4 MB | `3c1279c80d961cbf070b9c6c3b3715903053428ebe04e4c1ccd64f464d6fc2eb` | `FBM 0.1.0-1 amd64`, Depends `libgtk-4-1`, `libwebkitgtk-6.0-4`; contains `/usr/local/bin/FBM`, desktop entry, 16–512 px hicolor icons |
+| `bin/FBM.rpm` | 4.5 MB | `c51063507117a72468796d3d42bca18b9ecb65376ac994393c9ee64ab164fe2c` | `FBM-0.1.0-1.x86_64`, vendor `FBM`, maintainer `Andrea Cisternino <andrea.cisternino@posteo.net>`, same payload |
+| `bin/FBM.pkg.tar.zst` | 4.4 MB | `a65149806a3e285d5b0e8bf95461c51c594674dffffb47c254944c17ac6e65eb` | Arch Linux package payload with same files/icons |
 
 Package metadata in `build/linux/nfpm/nfpm.yaml` now carries a concrete
 maintainer and vendor instead of the template placeholders. Packages were
@@ -119,23 +119,23 @@ the linuxdeploy AppImage is executed with `--appimage-extract-and-run`.
 
 | Artifact | Size | SHA-256 | Notes |
 |---|---:|---|---|
-| `bin/fbm-x86_64.AppImage` | 103 MB | `8176705afc5107090f7873be56e16fc2ac01cda359580a91341d2bb500c79d95` | ELF x86-64 type-2 AppImage; rebuilt on 2026-12-26 after the Preferences/Slate & Indigo theme UI refresh; staging AppDir 293 MB under the git-ignored `build/linux/appimage/build/`; `./bin/fbm-x86_64.AppImage --appimage-version` confirms the runtime starts. |
+| `bin/FBM-x86_64.AppImage` | 103 MB | `8176705afc5107090f7873be56e16fc2ac01cda359580a91341d2bb500c79d95` | ELF x86-64 type-2 AppImage; rebuilt on 2026-12-26 after the Preferences/Slate & Indigo theme UI refresh; staging AppDir 293 MB under the git-ignored `build/linux/appimage/build/`; `./bin/FBM-x86_64.AppImage --appimage-version` confirms the runtime starts. |
 
 The AppImage was built on Fedora 45; portability still depends on bundled
 libraries and the host glibc baseline. Full GUI launch is covered by the manual
-checklist (§4). `build/linux/appimage/build/`, `build/linux/appimage/fbm` and
-`build/linux/appimage/fbm.png` are staging outputs and are git-ignored.
+checklist (§4). `build/linux/appimage/build/`, `build/linux/appimage/FBM` and
+`build/linux/appimage/FBM.png` are staging outputs and are git-ignored.
 
 ### Cross-platform package build smoke
 
 - **Windows binary**: `wails3 task windows:build` succeeded on Linux using the
-  default CGO-free cross-compile, producing `bin/fbm.exe` (PE32+ x86_64,
+  default CGO-free cross-compile, producing `bin/FBM.exe` (PE32+ x86_64,
   ~11 MB). The NSIS installer was **not** built because `makensis` is not
   installed; MSIX was not built because the MSIX/makeappx tooling is not
   installed (`wails3 task install:msix:tools` would fetch/install it). Both
   require the respective Windows build host or explicit tooling approval.
 - **macOS app bundle (unsigned cross-build)**: `wails3 task darwin:package
-  EXTRA_TAGS=purego` succeeded on Linux, producing `bin/fbm.app` containing a
+  EXTRA_TAGS=purego` succeeded on Linux, producing `bin/FBM.app` containing a
   Mach-O x86_64 executable, `Info.plist`, `icons.icns` and `Assets.car`.
   Code signing was skipped automatically on Linux (`codesign` unavailable);
   running, ad-hoc/Developer ID signing, notarization and DMG creation require
@@ -159,7 +159,7 @@ checklist (§4). `build/linux/appimage/build/`, `build/linux/appimage/fbm` and
 - Authenticode signing uses `wails3 setup signing` (certificate in keychain) or
   task vars `SIGN_CERTIFICATE` (PFX path) / `SIGN_THUMBPRINT` and
   `TIMESTAMP_SERVER` (default `http://timestamp.digicert.com`):
-  - `wails3 task windows:sign` signs `bin/fbm.exe`.
+  - `wails3 task windows:sign` signs `bin/FBM.exe`.
   - `wails3 task windows:sign:installer` creates and signs the NSIS installer
     (requires `makensis` on Windows).
   - MSIX: `wails3 task windows:create:msix:package CERT_PATH=... PUBLISHER=...`
@@ -181,8 +181,8 @@ checklist (§4). `build/linux/appimage/build/`, `build/linux/appimage/fbm` and
      wait, and staple the ticket.
   5. `wails3 task darwin:package:dmg` — optionally create the distributable DMG
      (sign/notarize the DMG as well).
-- Verify with `codesign --verify --deep --strict --verbose=2 bin/fbm.app`,
-  `spctl -a -vv bin/fbm.app`, and `xcrun stapler validate bin/fbm.app`.
+- Verify with `codesign --verify --deep --strict --verbose=2 bin/FBM.app`,
+  `spctl -a -vv bin/FBM.app`, and `xcrun stapler validate bin/FBM.app`.
 - Ad-hoc signing (`codesign --force --deep --sign -`) is only for local
   development. Gatekeeper requires Developer ID signing + notarization on
   macOS 10.15+; minimum deployment target in this project is macOS 12.0.
@@ -195,7 +195,7 @@ Run on real **Linux (GTK4 + WebKitGTK 6.0)**, **Windows 10/11 (WebView2)** and
 ### Native file/packaging behavior
 - [ ] Install/run the platform package (`.deb`/`.rpm`/Arch/AppImage; Windows
       `.exe`/NSIS/MSIX; macOS `.app`/`.dmg`), verify icon/desktop entry and CLI
-      argument opening (`fbm <backup.json>`).
+      argument opening (`FBM <backup.json>`).
 - [ ] File → Open native dialog filters `*.json`; cancel leaves document intact.
 - [ ] Open compressed `.jsonlz4` or `mozLz40` input shows the unsupported
       compressed-backup message and leaves the previous document intact.
@@ -237,9 +237,9 @@ Run on real **Linux (GTK4 + WebKitGTK 6.0)**, **Windows 10/11 (WebView2)** and
       to …`); linearized output is single-line + trailing newline and restores
       in Firefox.
 - [ ] Preferences persist atomically at the OS config path (Linux
-      `${XDG_CONFIG_HOME:-~/.config}/fbm/preferences.json`, macOS
-      `~/Library/Application Support/fbm/preferences.json`, Windows
-      `%AppData%\fbm\preferences.json`; file mode 0600 where supported); missing
+      `${XDG_CONFIG_HOME:-~/.config}/FBM/preferences.json`, macOS
+      `~/Library/Application Support/FBM/preferences.json`, Windows
+      `%AppData%\FBM\preferences.json`; file mode 0600 where supported); missing
       file uses defaults silently, malformed/unreadable file falls back to
       defaults with the non-blocking warning `Preferences could not be read; using
       defaults.`, and an unwritable config path keeps the session value while

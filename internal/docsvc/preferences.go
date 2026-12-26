@@ -19,13 +19,13 @@ type PreferencesService struct {
 }
 
 // NewPreferencesService constructs the service using the OS user config
-// directory plus the application directory (e.g. ~/.config/fbm on Linux).
+// directory plus the application directory (e.g. ~/.config/FBM on Linux).
 func NewPreferencesService() *PreferencesService {
 	base, err := os.UserConfigDir()
 	if err != nil {
 		return &PreferencesService{dirErr: fmt.Errorf("resolve user config directory: %w", err)}
 	}
-	return &PreferencesService{configDir: filepath.Join(base, "fbm")}
+	return &PreferencesService{configDir: filepath.Join(base, "FBM")}
 }
 
 // newPreferencesServiceWithDir constructs the service rooted at an explicit

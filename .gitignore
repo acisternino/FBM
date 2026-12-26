@@ -32,8 +32,8 @@ build/bin/
 
 # Wails AppImage staging (downloaded linuxdeploy, copied binary/icon, unpacked AppDir)
 build/linux/appimage/build/
-build/linux/appimage/fbm
-build/linux/appimage/fbm.png
+build/linux/appimage/FBM
+build/linux/appimage/FBM.png
 
 # Local environment / logs
 .env
@@ -42,4 +42,4 @@ build/linux/appimage/fbm.png
 *.tmp
 
 # Wails generated Linux desktop entry
-build/linux/fbm.desktop
+build/linux/FBM.desktop

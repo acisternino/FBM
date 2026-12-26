@@ -3,7 +3,7 @@ import type {
   SaveDocumentResponse,
   SaveRequest,
   SavedFile,
-} from "../../bindings/fbm/internal/docsvc";
+} from "../../bindings/FBM/internal/docsvc";
 
 export type {
   FileFingerprint,
@@ -12,7 +12,7 @@ export type {
   SaveDocumentResponse,
   SaveRequest,
   SavedFile,
-} from "../../bindings/fbm/internal/docsvc";
+} from "../../bindings/FBM/internal/docsvc";
 
 /**
  * Platform seam between the frontend and the thin Go file shell.

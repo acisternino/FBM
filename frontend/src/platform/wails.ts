@@ -1,4 +1,4 @@
-import { DocumentService, PreferencesService } from "../../bindings/fbm/internal/docsvc";
+import { DocumentService, PreferencesService } from "../../bindings/FBM/internal/docsvc";
 import type { FileProvider } from "./fileProvider";
 
 export function createWailsFileProvider(): FileProvider {

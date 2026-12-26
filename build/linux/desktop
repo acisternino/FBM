@@ -1,13 +1,13 @@
 [Desktop Entry]
 Version=1.0
-Name=fbm
+Name=FBM
 Comment=Firefox Places bookmarks-backup editor
 # The Exec line includes %u to pass the URL to the application
-Exec=/usr/local/bin/fbm %u
+Exec=/usr/local/bin/FBM %u
 Terminal=false
 Type=Application
-Icon=fbm
+Icon=FBM
 Categories=Utility;
-StartupWMClass=fbm
+StartupWMClass=FBM
 
  

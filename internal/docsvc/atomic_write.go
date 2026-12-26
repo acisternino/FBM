@@ -74,7 +74,7 @@ func writeFileAtomicWithMode(path string, data []byte, mode fs.FileMode) (FileFi
 func writeFileAtomicAbs(absPath string, data []byte, mode fs.FileMode) (FileFingerprint, error) {
 	dir := filepath.Dir(absPath)
 
-	tmp, err := os.CreateTemp(dir, ".fbm-*.tmp")
+	tmp, err := os.CreateTemp(dir, ".FBM-*.tmp")
 	if err != nil {
 		return FileFingerprint{}, err
 	}

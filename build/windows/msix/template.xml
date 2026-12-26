@@ -8,13 +8,13 @@
         AllowPromptForPassword="false">
     </Settings>
     <Installer
-        Path="fbm"
+        Path="FBM"
         Arguments=""
-        InstallLocation="C:\Program Files\My Company\fbm">
+        InstallLocation="C:\Program Files\My Company\FBM">
     </Installer>
     <PackageInformation
-        PackageName="fbm"
-        PackageDisplayName="fbm"
+        PackageName="FBM"
+        PackageDisplayName="FBM"
         PublisherName="CN=My Company"
         PublisherDisplayName="My Company"
         Version="0.1.0.0"
@@ -25,10 +25,10 @@
         </Capabilities>
         <Applications>
             <Application
-                Id="dev.andrea.fbm"
+                Id="dev.andrea.FBM"
                 Description="Firefox Places bookmarks-backup editor"
-                DisplayName="fbm"
-                ExecutableName="fbm"
+                DisplayName="FBM"
+                ExecutableName="FBM"
                 EntryPoint="Windows.FullTrustApplication">
                 
             </Application>
@@ -41,13 +41,13 @@
         </Dependencies>
         <Properties>
             <Framework>false</Framework>
-            <DisplayName>fbm</DisplayName>
+            <DisplayName>FBM</DisplayName>
             <PublisherDisplayName>My Company</PublisherDisplayName>
             <Description>Firefox Places bookmarks-backup editor</Description>
             <Logo>Assets\AppIcon.png</Logo>
         </Properties>
     </PackageInformation>
-    <SaveLocation PackagePath="fbm.msix" />
+    <SaveLocation PackagePath="FBM.msix" />
     <PackageIntegrity>
         <CertificatePath></CertificatePath>
     </PackageIntegrity>

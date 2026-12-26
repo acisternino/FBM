@@ -6,7 +6,7 @@ import (
 	"os"
 	"strings"
 
-	"fbm/internal/docsvc"
+	"FBM/internal/docsvc"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -20,7 +20,7 @@ func main() {
 	preferencesSvc := docsvc.NewPreferencesService()
 
 	app := application.New(application.Options{
-		Name:        "fbm",
+		Name:        "FBM",
 		Description: "Firefox Places bookmarks-backup editor",
 		Services: []application.Service{
 			application.NewService(svc),
@@ -39,7 +39,7 @@ func main() {
 	app.Menu.Set(application.NewMenu())
 
 	win := app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:            "fbm",
+		Title:            "FBM",
 		Width:            1200,
 		Height:           760,
 		MinWidth:         900,
@@ -52,7 +52,7 @@ func main() {
 	// confirmed quit still terminates without looping.
 	win.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
 		event.Cancel()
-		app.Event.Emit("fbm:close-requested")
+		app.Event.Emit("FBM:close-requested")
 	})
 
 	if err := app.Run(); err != nil {

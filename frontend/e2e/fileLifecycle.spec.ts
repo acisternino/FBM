@@ -47,13 +47,13 @@ test("same-path Save backs up once, clears dirty state and handles external-chan
   await page.getByTestId(`tree-row-left-${FOLDER}`).click();
   await editSelectedTitle(page, "Mozilla Firefox Edited");
   await expect(page.getByTestId("dirty-marker")).toBeVisible();
-  await expect(page).toHaveTitle("fbm — bookmarks-2026-12-26.json ●");
+  await expect(page).toHaveTitle("FBM — bookmarks-2026-12-26.json ●");
   await expect(page.getByTestId("toolbar-save")).toBeEnabled();
 
   await page.getByTestId("toolbar-save").click();
   await expect(page.getByTestId("status-message")).toHaveText(`Saved ${SAMPLE}`);
   await expect(page.getByTestId("dirty-marker")).toHaveCount(0);
-  await expect(page).toHaveTitle("fbm — bookmarks-2026-12-26.json");
+  await expect(page).toHaveTitle("FBM — bookmarks-2026-12-26.json");
   await expect(page.getByTestId("toolbar-save")).toBeDisabled();
 
   const firstSave = await page.evaluate(() => {
@@ -101,7 +101,7 @@ test("same-path Save backs up once, clears dirty state and handles external-chan
   await expect(page.getByTestId("save-conflict-dialog")).toHaveCount(0);
   await expect(page.getByTestId("dirty-marker")).toHaveCount(0);
   await expect(page.getByTestId("status-counts")).toContainText("14 nodes");
-  await expect(page).toHaveTitle("fbm — bookmarks-2026-12-26.json");
+  await expect(page).toHaveTitle("FBM — bookmarks-2026-12-26.json");
   const afterReload = await page.evaluate(() => ({
     saved: window.__FBM_FAKE__?.saved.length,
     opened: window.__FBM_FAKE__?.openedPaths.length,
@@ -147,7 +147,7 @@ test("Save As overwrite confirmation backs up existing target and resets backup 
     `Saved 2-space indented copy to ${existingPath}`,
   );
   await expect(page.getByTestId("dirty-marker")).toHaveCount(0);
-  await expect(page).toHaveTitle("fbm — existing.json");
+  await expect(page).toHaveTitle("FBM — existing.json");
   const afterSaveAs = await page.evaluate(() => {
     const debug = window.__FBM_FAKE__!;
     return { saved: debug.saved, backups: debug.backups ?? [] };

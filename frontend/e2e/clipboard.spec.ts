@@ -41,7 +41,7 @@ test("copy/paste with fresh ids, persistent snapshot, cut dimming, undo/redo and
   await expect(page.getByTestId(`tree-row-left-${FOLDER}`)).toHaveClass(/\bcut\b/);
   await expect(page.getByTestId(`tree-row-right-${FOLDER}`)).toHaveClass(/\bcut\b/);
   await expect(page.getByTestId("dirty-marker")).toHaveCount(0);
-  await expect(page).toHaveTitle("fbm — bookmarks-2026-12-26.json");
+  await expect(page).toHaveTitle("FBM — bookmarks-2026-12-26.json");
 
   // Copy replaces the cut clipboard and removes cut dimming.
   await page.keyboard.press("Control+c");
@@ -57,7 +57,7 @@ test("copy/paste with fresh ids, persistent snapshot, cut dimming, undo/redo and
   await expect(page.getByTestId("status-counts")).toContainText("11 nodes");
   await expect(page.getByTestId("pane-right")).toHaveAttribute("data-active", "true");
   await expect(page.getByTestId("dirty-marker")).toBeVisible();
-  await expect(page).toHaveTitle("fbm — bookmarks-2026-12-26.json ●");
+  await expect(page).toHaveTitle("FBM — bookmarks-2026-12-26.json ●");
 
   let rightIds = await rowIds(page, "right");
   expect(rightIds).toHaveLength(7);
@@ -96,7 +96,7 @@ test("copy/paste with fresh ids, persistent snapshot, cut dimming, undo/redo and
   await expect(page.getByTestId("status-message")).toHaveText("Undo: Paste");
   await expect(page.getByTestId("status-counts")).toContainText("9 nodes");
   await expect(page.getByTestId("dirty-marker")).toHaveCount(0);
-  await expect(page).toHaveTitle("fbm — bookmarks-2026-12-26.json");
+  await expect(page).toHaveTitle("FBM — bookmarks-2026-12-26.json");
   await expect(page.getByTestId(`tree-row-right-${TOOLBAR}`)).toHaveAttribute(
     "data-selected",
     "true",

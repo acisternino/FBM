@@ -3,13 +3,13 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleExecutable</key>
-    <string>fbm</string>
+    <string>FBM</string>
     <key>CFBundleIdentifier</key>
-    <string>dev.andrea.fbm.dev</string>
+    <string>dev.andrea.FBM.dev</string>
     <key>CFBundleName</key>
-    <string>fbm (Dev)</string>
+    <string>FBM (Dev)</string>
     <key>CFBundleDisplayName</key>
-    <string>fbm (Dev)</string>
+    <string>FBM (Dev)</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>

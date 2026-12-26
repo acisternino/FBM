@@ -21,7 +21,7 @@ import * as $models from "./models.js";
  * overwrite confirmation before calling SaveDocument.
  */
 export function ChooseSavePath(defaultName: string): $CancellablePromise<string> {
-    return $Call.ByID(3565067620, defaultName);
+    return $Call.ByID(428699396, defaultName);
 }
 
 /**
@@ -29,21 +29,21 @@ export function ChooseSavePath(defaultName: string): $CancellablePromise<string>
  * It returns (nil, nil) when the user cancels.
  */
 export function Open(): $CancellablePromise<$models.OpenedFile | null> {
-    return $Call.ByID(1744738703);
+    return $Call.ByID(890667823);
 }
 
 /**
  * OpenPath reads a file directly as raw bytes with its fingerprint.
  */
 export function OpenPath(path: string): $CancellablePromise<$models.OpenedFile | null> {
-    return $Call.ByID(4207026216, path);
+    return $Call.ByID(880091528, path);
 }
 
 /**
  * OpenStartup opens the CLI path supplied at launch, if any.
  */
 export function OpenStartup(): $CancellablePromise<$models.OpenedFile | null> {
-    return $Call.ByID(1270585120);
+    return $Call.ByID(615385088);
 }
 
 /**
@@ -52,14 +52,14 @@ export function OpenStartup(): $CancellablePromise<$models.OpenedFile | null> {
  * It returns (nil, nil) when the user cancels.
  */
 export function SaveCopy(content: string): $CancellablePromise<$models.SavedFile | null> {
-    return $Call.ByID(3107114195, content);
+    return $Call.ByID(844191283, content);
 }
 
 /**
  * SaveCopyToPath writes content to an explicit path atomically.
  */
 export function SaveCopyToPath(path: string, content: string): $CancellablePromise<$models.SavedFile | null> {
-    return $Call.ByID(1763432213, path, content);
+    return $Call.ByID(3757942773, path, content);
 }
 
 /**
@@ -70,5 +70,5 @@ export function SaveCopyToPath(path: string, content: string): $CancellablePromi
  * finalization failed is returned as Saved with Warning, matching SaveCopyToPath.
  */
 export function SaveDocument(req: $models.SaveRequest): $CancellablePromise<$models.SaveDocumentResponse | null> {
-    return $Call.ByID(2839516867, req);
+    return $Call.ByID(144777763, req);
 }

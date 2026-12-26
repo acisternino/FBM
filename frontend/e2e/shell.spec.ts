@@ -20,7 +20,7 @@ test("Milestone 3 shell: open, tree selection, keyboard, inspector, Save As, Abo
 
   await page.getByTestId("toolbar-open").click();
   await expect(page.getByTestId("status-message")).toContainText("Opened /virtual/bookmarks-2026-12-26.json");
-  await expect(page).toHaveTitle("fbm — bookmarks-2026-12-26.json");
+  await expect(page).toHaveTitle("FBM — bookmarks-2026-12-26.json");
   await expect(page.getByTestId("status-counts")).toContainText(
     "9 nodes · 6 folders · 2 bookmarks · 1 separator",
   );

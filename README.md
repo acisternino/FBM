@@ -1,6 +1,6 @@
-# Firefox Bookmark Manager (fbm)
+# Firefox Bookmark Manager (FBM)
 
-**Firefox Bookmark Manager** (`fbm`) is a cross-platform desktop utility for
+**Firefox Bookmark Manager** (`FBM`) is a cross-platform desktop utility for
 editing **Firefox Places bookmarks-backup JSON files**
 (`bookmarks-YYYY-MM-DD.json`) through a classical, keyboard-first dual-pane tree
 interface.
@@ -46,7 +46,7 @@ mark it dirty.
     choice applies to the next Save or Save As; changing it does not rewrite a
     clean file or mark the current document modified.
 
-Preferences are stored per user as `fbm/preferences.json` in the OS config
+Preferences are stored per user as `FBM/preferences.json` in the OS config
 directory (Linux `${XDG_CONFIG_HOME:-~/.config}`, macOS `~/Library/Application
 Support`, Windows `%AppData%`).
 
@@ -141,7 +141,7 @@ documentation: <https://wails.io>). On Linux: GTK4 + WebKitGTK 6.0.
 
 ```sh
 wails3 doctor             # check host dependencies
-wails3 task build         # production build -> bin/fbm (embeds frontend/dist)
+wails3 task build         # production build -> bin/FBM (embeds frontend/dist)
 wails3 task dev           # Wails dev mode (Vite dev server + app)
 wails3 task test          # Go tests + Vitest unit/component tests
 wails3 task typecheck
@@ -174,4 +174,4 @@ Real-WebView and per-OS signing/packaging checks remain manual; see
 
 ## License
 
-TBD.
+Released under the [MIT License](LICENSE). Copyright © 2026 Andrea Cisternino.

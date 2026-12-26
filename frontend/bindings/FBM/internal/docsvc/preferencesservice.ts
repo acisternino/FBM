@@ -17,7 +17,7 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
  * error and returns ("", nil). The content is never parsed or validated here.
  */
 export function LoadPreferences(): $CancellablePromise<string> {
-    return $Call.ByID(1359313924);
+    return $Call.ByID(3315211236);
 }
 
 /**
@@ -26,5 +26,5 @@ export function LoadPreferences(): $CancellablePromise<string> {
  * writes the file with 0600 permissions (best-effort on non-POSIX platforms).
  */
 export function SavePreferences(raw: string): $CancellablePromise<void> {
-    return $Call.ByID(3987121447, raw);
+    return $Call.ByID(4116943495, raw);
 }

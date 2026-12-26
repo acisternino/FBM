@@ -10,7 +10,7 @@ import (
 
 func TestPreferencesMissingFileReturnsEmpty(t *testing.T) {
 	dir := t.TempDir()
-	svc := newPreferencesServiceWithDir(filepath.Join(dir, "fbm"))
+	svc := newPreferencesServiceWithDir(filepath.Join(dir, "FBM"))
 	raw, err := svc.LoadPreferences()
 	if err != nil {
 		t.Fatalf("LoadPreferences: %v", err)
@@ -19,13 +19,13 @@ func TestPreferencesMissingFileReturnsEmpty(t *testing.T) {
 		t.Fatalf("raw = %q, want empty", raw)
 	}
 	// A read must not create the directory or file.
-	if _, err := os.Stat(filepath.Join(dir, "fbm")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(dir, "FBM")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("missing read created config dir: %v", err)
 	}
 }
 
 func TestPreferencesSaveLoadRoundTripAndPermissions(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "fbm")
+	dir := filepath.Join(t.TempDir(), "FBM")
 	svc := newPreferencesServiceWithDir(dir)
 	content := "{\n  \"version\": 1,\n  \"appearance\": {\n    \"fontSize\": 18,\n    \"theme\": \"system\"\n  },\n  \"save\": {\n    \"format\": \"linearized\"\n  }\n}\n"
 	if err := svc.SavePreferences(content); err != nil {
@@ -136,7 +136,7 @@ func TestPreferencesSaveFailureRemovesTempFile(t *testing.T) {
 		t.Skip("running as root ignores directory permissions")
 	}
 	base := t.TempDir()
-	dir := filepath.Join(base, "fbm")
+	dir := filepath.Join(base, "FBM")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +191,7 @@ func TestPreferencesUsesUserConfigDirLayout(t *testing.T) {
 	if err := svc.SavePreferences("{}"); err != nil {
 		t.Fatalf("SavePreferences: %v", err)
 	}
-	expected := filepath.Join(base, "fbm", "preferences.json")
+	expected := filepath.Join(base, "FBM", "preferences.json")
 	if _, err := os.Stat(expected); err != nil {
 		t.Fatalf("expected preferences at %s: %v", expected, err)
 	}

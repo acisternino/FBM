@@ -78,7 +78,7 @@ describe("Milestone 3 application shell", () => {
       "Select a single item to edit",
     );
     expect(screen.queryByTestId("validation-badge")).not.toBeInTheDocument();
-    await waitFor(() => expect(document.title).toBe("fbm"));
+    await waitFor(() => expect(document.title).toBe("FBM"));
   });
 
   it("opens a document and shows friendly built-in labels, stats, counts and title", async () => {
@@ -107,7 +107,7 @@ describe("Milestone 3 application shell", () => {
     expect(screen.getByTestId("toolbar-save-as")).toBeEnabled();
     expect(screen.queryByTestId("dirty-marker")).not.toBeInTheDocument();
     await waitFor(() =>
-      expect(document.title).toBe("fbm — bookmarks-2026-12-26.json"),
+      expect(document.title).toBe("FBM — bookmarks-2026-12-26.json"),
     );
   });
 
@@ -357,8 +357,9 @@ describe("Milestone 3 application shell", () => {
     await user.click(screen.getByTestId("toolbar-about"));
     const dialog = screen.getByTestId("about-dialog");
     expect(dialog).toBeInTheDocument();
-    expect(dialog).toHaveTextContent("fbm");
+    expect(dialog).toHaveTextContent("FBM");
     expect(dialog).toHaveTextContent("Version 0.1.0");
+    expect(dialog).toHaveTextContent("MIT License");
     expect(document.activeElement).toBe(screen.getByTestId("about-ok"));
     await user.keyboard("{Tab}");
     expect(document.activeElement).toBe(screen.getByTestId("about-ok"));
@@ -801,7 +802,7 @@ describe("Milestone 3 application shell", () => {
       sourcePath: existingPath,
       content: '{"existing":true}',
     });
-    await waitFor(() => expect(document.title).toBe("fbm — existing.json"));
+    await waitFor(() => expect(document.title).toBe("FBM — existing.json"));
 
     // Dirty Open prompt: Cancel stays; Discard reloads the originally opened sample.
     await user.clear(screen.getByTestId("inspector-title"));
@@ -1007,7 +1008,7 @@ describe("Preferences dialog", () => {
       expect(JSON.parse(provider.debug.readPreferences()!).save.format).toBe("linearized");
     });
     expect(screen.queryByTestId("dirty-marker")).not.toBeInTheDocument();
-    expect(document.title).toBe("fbm — bookmarks-2026-12-26.json");
+    expect(document.title).toBe("FBM — bookmarks-2026-12-26.json");
 
     // Global shortcuts are blocked while the modal is open.
     const openedBefore = provider.debug.openedPaths.length;

@@ -132,7 +132,7 @@ export function onCloseRequested(callback: () => void): () => void {
   void import("@wailsio/runtime")
     .then(({ Events }) => {
       if (disposed) return;
-      off = Events.On("fbm:close-requested", () => callback());
+      off = Events.On("FBM:close-requested", () => callback());
     })
     .catch(() => {});
   return () => {

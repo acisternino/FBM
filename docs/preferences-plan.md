@@ -3,11 +3,11 @@
 Status: **implemented 2026-12-26**. Implementation followed this plan end-to-end; implementation-level clarifications: Go `SavePreferences` rejects invalid UTF-8 only (semantic JSON validation remains in the frontend), malformed/non-object preferences JSON returns defaults + warning, save-conflict resolution retains the prepared save format, and App bootstrap now waits for preference loading before rendering the shell.
 
 **Post-implementation addendum**: `appearance.theme` is no longer merely reserved — Preferences → Appearance now offers a Theme select (System default / Light / Dark) that applies the app-owned Slate & Indigo light/dark palettes live via `html[data-theme]` + `color-scheme` and persists. System follows the OS `prefers-color-scheme` live; Light/Dark override it. See `docs/implementation-plan.md` §10.1 and `README.md`; the theme notes below are historical and superseded.
-Repository: `/home/andrea/Development/private/fbm` (Wails v3 + Go shell + React/TypeScript frontend).
+Repository: this project checkout (Wails v3 + Go shell + React/TypeScript frontend).
 
 ## 1. Goal
 
-Add a Preferences feature to fbm:
+Add a Preferences feature to FBM:
 
 - A **File → Preferences…** menu item and standard `Ctrl/Cmd+,` shortcut opening a modal Preferences dialog.
 - Dialog content laid out as **classic group boxes (stacked `<fieldset>`/`<legend>` sections)**, not tabs:
@@ -38,7 +38,7 @@ Explicitly out of scope for this change:
 | Save format control | Radio group: Indented (2 spaces) and Linearized (single line). Default: indented. Hint: applies to future saves and does not rewrite/mark the current document. |
 | Save-format semantics | Chosen format applies to the next actual write (Save when dirty / Save As). Changing it does not modify the document, mark it dirty, or create history. Clean same-path Save remains a no-op. |
 | Serialized output | Indented: `JSON.stringify(candidate, null, 2) + "\n"` (current). Linearized: `JSON.stringify(candidate) + "\n"` (single line, trailing newline). Both go through candidate normalization, validation, prescan, atomic save, backup and fingerprint checks. Both must load in Firefox. |
-| Persistence | Go `PreferencesService` writing atomically to the OS user config directory: Linux `${XDG_CONFIG_HOME:-~/.config}/fbm/preferences.json`; macOS `~/Library/Application Support/fbm/preferences.json`; Windows `%AppData%\fbm\preferences.json`. Directory `0700`, file `0600` (best-effort on non-POSIX). |
+| Persistence | Go `PreferencesService` writing atomically to the OS user config directory: Linux `${XDG_CONFIG_HOME:-~/.config}/FBM/preferences.json`; macOS `~/Library/Application Support/FBM/preferences.json`; Windows `%AppData%\FBM\preferences.json`. Directory `0700`, file `0600` (best-effort on non-POSIX). |
 | File schema | Versioned JSON, see §4. Missing file → silent defaults. Invalid/malformed file → defaults plus a non-blocking warning; never block startup. Persistence failure → setting remains applied for the session, error shown inline in the dialog (and status error), next successful save clears it. |
 | Loading | Load preferences at app bootstrap before the shell renders (no font-size flash); apply CSS variables after load. Default fallback is 14 px. |
 | Documentation impact | This supersedes the prior “always 2-space indented” choice in D6 (new: default indented, user-selectable linearized) and raises the base UI font from 13 px to 14 px. Update `docs/implementation-plan.md`, `README.md`, `AGENTS.md`, and `docs/m9-acceptance.md` as described in §9. |
@@ -51,7 +51,7 @@ Explicitly out of scope for this change:
 - Menu definitions live in `frontend/src/ui/MenuBar.tsx` (`MENUS` array); commands/labels/enabled logic in `frontend/src/model/commands.ts`; command IDs and shortcut resolution in `frontend/src/keys/keymap.ts`.
 - Dialog styling and behaviour patterns exist in `frontend/src/ui/AboutDialog.tsx`, `SaveConflictDialog.tsx`, `UnsavedDialog.tsx`, and `shell.css`.
 - Save pipeline is `frontend/src/schema/places/serialize.ts`: `buildNormalizedCandidate`, `serializeCandidate`, `serializeDocument`, `prepareSave`. Store save/save-as flows in `frontend/src/model/store.ts` call `prepareSave(doc)` and set status messages (`Saved 2-space indented copy to …`).
-- Platform seam: `FileProvider` in `frontend/src/platform/fileProvider.ts`, implementations `platform/wails.ts` and `platform/fake.ts`, lazy bootstrap in `platform/index.ts`. Go service is `internal/docsvc/service.go`, registered in `main.go`; generated bindings live under `frontend/bindings/fbm/internal/docsvc/`.
+- Platform seam: `FileProvider` in `frontend/src/platform/fileProvider.ts`, implementations `platform/wails.ts` and `platform/fake.ts`, lazy bootstrap in `platform/index.ts`. Go service is `internal/docsvc/service.go`, registered in `main.go`; generated bindings live under `frontend/bindings/FBM/internal/docsvc/`.
 - Tests: Vitest/React Testing Library (`frontend/src/**/*.test.ts(x)`), Playwright Chromium e2e (`frontend/e2e/*.spec.ts`), Go tests (`internal/docsvc/*_test.go`), Firefox acceptance script `frontend/scripts/m9-firefox-acceptance.mjs`. Verification commands (from `AGENTS.md`): `wails3 task typecheck`, `wails3 task test`, `wails3 task test:e2e`, `wails3 task test:firefox`, `wails3 task build`. No system package installation is expected; ask the user if anything is missing.
 
 ## 4. Preference model and persistence
@@ -86,7 +86,7 @@ export interface Preferences {
 
 Add `internal/docsvc/preferences.go` (new `PreferencesService` registered in `main.go` alongside `DocumentService`):
 
-- Constructor resolves config dir from `os.UserConfigDir()` + `fbm`; expose an internal/test constructor accepting an explicit directory (so Go tests use `t.TempDir()` and never touch the real user config).
+- Constructor resolves config dir from `os.UserConfigDir()` + `FBM`; expose an internal/test constructor accepting an explicit directory (so Go tests use `t.TempDir()` and never touch the real user config).
 - `LoadPreferences() (string, error)`: read `<configDir>/preferences.json`; if it does not exist return `("", nil)`; return raw UTF-8 string. Do not parse/validate in Go (frontend owns validation).
 - `SavePreferences(raw string) error`: ensure dir exists (`0700`), reject invalid UTF-8 or non-JSON? At minimum reject invalid UTF-8; write atomically (temp in same dir → write → fsync → chmod `0600` → rename → fsync dir where supported), clean up temp on error; guard with a mutex. Reuse/adapt existing atomic write helpers in `internal/docsvc` where practical.
 - Never log or expose preference contents beyond returning errors.
@@ -154,7 +154,7 @@ Goal: every preset scales the UI coherently and legibly, with no clipping or lay
 - Store initial state includes `preferences: Preferences` (defaults), `preferencesOpen: false`, `preferencesError: string | null`, maybe `preferencesLoaded`. Preferences are not part of history/document snapshots and are preserved across file open/close/repair transitions.
 - Opening Preferences: store action sets `preferencesOpen=true`; close sets false. Opening another modal while preferences open is not possible via blocked global shortcuts; menu interactions still follow existing single-modal patterns.
 - Persistence write serialization: on each preference change, update state immediately, apply CSS (font only), call `provider.savePreferences(serializePreferences(prefs))`; handle failure as in §6.2. Avoid stale writes overwriting newer values if calls overlap (serialize with promise chain/last-write queue or await sequentially).
-- Windows/macOS/Linux: Go `os.UserConfigDir()` handles platform base paths; create `fbm` subdir; document Linux path in docs.
+- Windows/macOS/Linux: Go `os.UserConfigDir()` handles platform base paths; create `FBM` subdir; document Linux path in docs.
 
 ## 9. Tests and verification
 
@@ -197,7 +197,7 @@ Required verification commands before reporting done: `wails3 task typecheck`, `
 - [ ] UI font size select has presets **Small 12**, **Compact 13**, **Default 14**, **Large 16**, **Extra large 18**; default is **14 px**; changing applies live to all UI incl. tree row height/virtualization and persists.
 - [ ] Theme preference reserved (`system` default) in schema; no UI control or visual change yet.
 - [ ] Save format radio: Indented (2 spaces) default and Linearized (single line); selecting applies to next Save/Save As only; does not dirty/rewrite document; linearized output is single line with trailing newline and Firefox-loadable; indented output unchanged.
-- [ ] Preferences persist via Go atomic config file at OS user config dir (`fbm/preferences.json`); missing file uses defaults; malformed/unreadable file falls back safely with non-blocking warning; persistence failure shown inline/status without losing session value.
+- [ ] Preferences persist via Go atomic config file at OS user config dir (`FBM/preferences.json`); missing file uses defaults; malformed/unreadable file falls back safely with non-blocking warning; persistence failure shown inline/status without losing session value.
 - [ ] Preferences are outside document/history/undo/dirty state.
 - [ ] All unit/component/e2e/Go/Firefox tests and `wails3 task build` pass; docs updated; conventional commits used.
 - [ ] UI looks correct in light/dark at every font preset, minimum and default window sizes; no system packages installed.

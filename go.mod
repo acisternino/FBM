@@ -1,4 +1,4 @@
-module fbm
+module FBM
 
 go 1.26.0
 

@@ -41,9 +41,9 @@ Historical, development-facing notes moved out of the README. This document keep
   overridden.
 - **Persistence**: Go `PreferencesService` (`internal/docsvc/preferences.go`)
   atomically stores versioned JSON at the OS user config directory — Linux
-  `${XDG_CONFIG_HOME:-~/.config}/fbm/preferences.json`, macOS
-  `~/Library/Application Support/fbm/preferences.json`, Windows
-  `%AppData%\fbm\preferences.json` — creating the directory `0700` and writing
+  `${XDG_CONFIG_HOME:-~/.config}/FBM/preferences.json`, macOS
+  `~/Library/Application Support/FBM/preferences.json`, Windows
+  `%AppData%\FBM\preferences.json` — creating the directory `0700` and writing
   the file `0600` (best-effort on non-POSIX), with invalid UTF-8 rejected and
   temp cleanup on failure. Preferences load at bootstrap before the shell
   renders (no font-size flash); missing file uses defaults silently,
@@ -84,12 +84,12 @@ Historical, development-facing notes moved out of the README. This document keep
   built with nfpm and inspected (payload, dependencies, metadata, icons/desktop
   entry; SHA-256 recorded with concrete maintainer/vendor). Linux AppImage built
   with `wails3 task linux:create:appimage` after approval of the one-time
-  linuxdeploy download: `bin/fbm-x86_64.AppImage` (103 MB, SHA-256
+  linuxdeploy download: `bin/FBM-x86_64.AppImage` (103 MB, SHA-256
   `8176705afc5107090f7873be56e16fc2ac01cda359580a91341d2bb500c79d95`; rebuilt
   after the Preferences/Slate & Indigo UI refresh; runtime verified via
   `--appimage-version`; details in
-  [docs/m9-acceptance.md](docs/m9-acceptance.md)). Windows `bin/fbm.exe`
-  cross-build (CGO-free) and unsigned macOS `bin/fbm.app` bundle cross-build
+  [docs/m9-acceptance.md](docs/m9-acceptance.md)). Windows `bin/FBM.exe`
+  cross-build (CGO-free) and unsigned macOS `bin/FBM.app` bundle cross-build
   (purego) succeeded; NSIS/MSIX and macOS signing/notarization require their
   native tooling (documented exact commands).
 - **Signing/notarization and manual checklist**:
@@ -114,7 +114,7 @@ Historical, development-facing notes moved out of the README. This document keep
   post-commit semantics. Save As uses `isSaveAs` to reset the target's backup
   flag; new targets create no backup. UTF-8 validation and raw-byte transport
   remain intact. The main window installs a `WindowClosing` hook that cancels
-  and emits `fbm:close-requested` so the frontend can prompt for unsaved
+  and emits `FBM:close-requested` so the frontend can prompt for unsaved
   changes; confirmed quit uses `Application.Quit` bypassing the hook.
 - **FileProvider seam**: extended with `openPath`, `chooseSavePath`, and
   `saveDocument` (plus reload support), implemented by the real Wails binding

@@ -3,7 +3,7 @@
 #
 # The lines below are called `modelines`. See `:help modeline`
 
-name: "fbm"
+name: "FBM"
 arch: ${GOARCH}
 platform: "linux"
 version: "0.1.0"
@@ -11,31 +11,31 @@ section: "default"
 priority: "extra"
 maintainer: "Andrea Cisternino <andrea.cisternino@posteo.net>"
 description: "Firefox Places bookmarks-backup editor"
-vendor: "fbm"
+vendor: "FBM"
 license: "MIT"
 release: "1"
 
 contents:
-  - src: "./bin/fbm"
-    dst: "/usr/local/bin/fbm"
+  - src: "./bin/FBM"
+    dst: "/usr/local/bin/FBM"
 
   - src: "./build/linux/icons/16x16.png"
-    dst: "/usr/share/icons/hicolor/16x16/apps/fbm.png"
+    dst: "/usr/share/icons/hicolor/16x16/apps/FBM.png"
   - src: "./build/linux/icons/32x32.png"
-    dst: "/usr/share/icons/hicolor/32x32/apps/fbm.png"
+    dst: "/usr/share/icons/hicolor/32x32/apps/FBM.png"
   - src: "./build/linux/icons/48x48.png"
-    dst: "/usr/share/icons/hicolor/48x48/apps/fbm.png"
+    dst: "/usr/share/icons/hicolor/48x48/apps/FBM.png"
   - src: "./build/linux/icons/64x64.png"
-    dst: "/usr/share/icons/hicolor/64x64/apps/fbm.png"
+    dst: "/usr/share/icons/hicolor/64x64/apps/FBM.png"
   - src: "./build/linux/icons/128x128.png"
-    dst: "/usr/share/icons/hicolor/128x128/apps/fbm.png"
+    dst: "/usr/share/icons/hicolor/128x128/apps/FBM.png"
   - src: "./build/linux/icons/256x256.png"
-    dst: "/usr/share/icons/hicolor/256x256/apps/fbm.png"
+    dst: "/usr/share/icons/hicolor/256x256/apps/FBM.png"
   - src: "./build/linux/icons/512x512.png"
-    dst: "/usr/share/icons/hicolor/512x512/apps/fbm.png"
+    dst: "/usr/share/icons/hicolor/512x512/apps/FBM.png"
 
-  - src: "./build/linux/fbm.desktop"
-    dst: "/usr/share/applications/fbm.desktop"
+  - src: "./build/linux/FBM.desktop"
+    dst: "/usr/share/applications/FBM.desktop"
 
 # Default dependencies for the GTK4 + WebKitGTK 6.0 stack (Ubuntu 24.04+ / Debian 13+)
 depends:

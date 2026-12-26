@@ -2,7 +2,7 @@
 /**
  * Milestone 9 Firefox restore acceptance test.
  *
- * Generates representative saved outputs from the real fbm schema/model/save
+ * Generates representative saved outputs from the real FBM schema/model/save
  * pipeline (edit, move, copy with rewritten place: ref, folder sort with
  * separators, repaired document, linearized single-line save), restores each
  * into a fresh disposable headless Firefox profile via Marionette chrome APIs,
@@ -241,7 +241,7 @@ async function main() {
     console.log("SKIP: firefox not available; set FIREFOX_BIN to override");
     return;
   }
-  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "fbm-m9-firefox-"));
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "FBM-m9-firefox-"));
   console.log(`Working directory: ${workDir}`);
 
   const rootDir = process.cwd();
@@ -277,8 +277,8 @@ async function main() {
     const targetId = menu.children.find(
       (id) => doc.nodes[id]?.kind === "bookmark",
     ) ?? Object.values(doc.nodes).find((node) => node.kind === "bookmark").id;
-    const title = "fbm acceptance ✓ café 😀";
-    const uri = "https://example.org/fbm-acceptance?x=1&y=2";
+    const title = "FBM acceptance ✓ café 😀";
+    const uri = "https://example.org/FBM-acceptance?x=1&y=2";
     const tags = ["zebra", "acceptance", "alpha"];
     const edited = operations.editNode(doc, targetId, { title, uri, tags }, makeEnv(doc));
     assert(edited.ok && edited.changed, `edit failed: ${edited.error}`);
@@ -509,7 +509,7 @@ async function main() {
           raw,
           uriIssue.occId,
           "uri",
-          "https://example.org/fbm-repaired?x=1&y=2",
+          "https://example.org/FBM-repaired?x=1&y=2",
         );
         raw = fixed.raw;
         validation = fixed.validation;
@@ -533,7 +533,7 @@ async function main() {
       (node) =>
         node.kind === "bookmark" &&
         node.raw.title === originalTitle &&
-        node.raw.uri === "https://example.org/fbm-repaired?x=1&y=2",
+        node.raw.uri === "https://example.org/FBM-repaired?x=1&y=2",
     );
     assert(repairedBookmark, "repaired bookmark not found in projected document");
     assert(
@@ -552,7 +552,7 @@ async function main() {
         const found = findBookmark(exportedRoot, repairedBookmark.id);
         assert(found, `repaired bookmark ${repairedBookmark.id} missing`);
         assert(found.node.title === originalTitle, "repaired title mismatch");
-        assert(found.node.uri === "https://example.org/fbm-repaired?x=1&y=2", "repaired uri mismatch");
+        assert(found.node.uri === "https://example.org/FBM-repaired?x=1&y=2", "repaired uri mismatch");
         assert(found.node.typeCode === 1, `repaired typeCode = ${found.node.typeCode}`);
         assert(found.node.type === "text/x-moz-place", `repaired type = ${found.node.type}`);
         const menu = findBookmark(exportedRoot, "menu________");
@@ -568,8 +568,8 @@ async function main() {
     const targetId =
       menu.children.find((id) => doc.nodes[id]?.kind === "bookmark") ??
       Object.values(doc.nodes).find((node) => node.kind === "bookmark").id;
-    const title = "fbm linearized ✓ café 😀";
-    const uri = "https://example.org/fbm-linearized?a=1&b=2";
+    const title = "FBM linearized ✓ café 😀";
+    const uri = "https://example.org/FBM-linearized?a=1&b=2";
     const tags = ["linearized", "acceptance"];
     const edited = operations.editNode(doc, targetId, { title, uri, tags }, makeEnv(doc));
     assert(edited.ok && edited.changed, `linearized edit failed: ${edited.error}`);
@@ -617,7 +617,7 @@ async function main() {
       const reloaded = adapter.loadPlacesBackup(exportedText);
       // Firefox's own restored export updates built-in root dateAdded to the
       // restore time while keeping the historical lastModified, producing
-      // timestamp-order issues under fbm's strict invariant. Other validation
+      // timestamp-order issues under FBM's strict invariant. Other validation
       // categories must be clean; Node-level probes below verify semantics.
       let exportedNodeCount;
       if (reloaded.status === "ok") {
@@ -626,13 +626,13 @@ async function main() {
         const unexpected = reloaded.validation.errors.filter((error) => error.code !== "timestamp-order");
         assert(
           unexpected.length === 0,
-          `Firefox export has unexpected fbm validation errors: ${unexpected
+          `Firefox export has unexpected FBM validation errors: ${unexpected
             .map((e) => `${e.code}@${e.path}: ${e.message}`)
             .join("; ")}`,
         );
         exportedNodeCount = reloaded.raw.nodeCount;
       } else {
-        throw new Error(`Firefox export not loadable by fbm: ${reloaded.error}`);
+        throw new Error(`Firefox export not loadable by FBM: ${reloaded.error}`);
       }
       assert(
         exportedNodeCount === testCase.expectedNodeCount,

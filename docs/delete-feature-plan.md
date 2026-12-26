@@ -1,7 +1,7 @@
 # Implementation change plan — Delete key / delete operation
 
 Status: **ready for review and hand-off to an implementation subagent**; no application code has been implemented yet.
-Repository: `/home/andrea/Development/private/fbm` (Wails v3 + Go shell + React/TypeScript frontend).
+Repository: this project checkout (Wails v3 + Go shell + React/TypeScript frontend).
 
 ## 1. Goal
 

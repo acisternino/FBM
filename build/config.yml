@@ -5,11 +5,11 @@ version: '3'
 
 # This information is used to generate the build assets.
 info:
-  companyName: "fbm" # The name of the company
-  productName: "fbm" # The name of the application
-  productIdentifier: "dev.andrea.fbm" # The unique product identifier
+  companyName: "FBM" # The name of the company
+  productName: "FBM" # The name of the application
+  productIdentifier: "dev.andrea.FBM" # The unique product identifier
   description: "Firefox Places bookmarks-backup editor" # The application description
-  copyright: "(c) 2026, fbm contributors" # Copyright text
+  copyright: "(c) 2026, Andrea Cisternino" # Copyright text
   comments: "Cross-platform dual-pane editor for Firefox Places bookmarks-backup JSON files" # Comments
   version: "0.1.0" # The application version
 
