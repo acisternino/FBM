@@ -1,0 +1,504 @@
+/**
+ * Pure document operations (plan §7): move/reorder/reparent, copy, edit,
+ * paste/copy materialization. Each operation returns a new state without
+ * mutating the input; no-op and rejected operations leave state untouched.
+ */
+import type {
+  DocumentState,
+  DocNode,
+  NodeId,
+  OperationEnv,
+  OperationResult,
+} from "./types";
+import {
+  BUILTIN_FOLDER_ROOTS,
+  friendlyLabelForMarker,
+  getKindFromObject,
+} from "../schema/places/kinds";
+import {
+  GUID_RE,
+  touchNodeRaw,
+  validateFieldEdit,
+  withRawField,
+  withoutRawField,
+} from "../schema/places/fields";
+import { cloneJsonValue, hasOwn, setOwn } from "../schema/places/safe";
+import { rewriteCopiedReferences } from "../schema/places/references";
+import { isDescendant, isExtraRootSubtree, isLockedForMutation } from "./guards";
+import { payloadSelection } from "./selection";
+import { resolveDrop, type DropMode, type DropTarget } from "./dnd";
+
+export interface CopiedTreeNode {
+  oldId: NodeId;
+  raw: Record<string, unknown>;
+  children: CopiedTreeNode[];
+}
+
+export interface NodeEditPatch {
+  title?: string;
+  uri?: string;
+  tags?: string[] | string | null;
+}
+
+function failure(state: DocumentState, error: string): OperationResult {
+  return { state, ok: false, changed: false, error };
+}
+
+function arraysEqual(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((value, index) => value === b[index]);
+}
+
+function resolvePayloadIds(
+  state: DocumentState,
+  rawIds: readonly NodeId[],
+  verb: "move" | "copy",
+): { ids: NodeId[] } | { error: string } {
+  if (rawIds.length === 0) return { error: "Nothing selected." };
+  for (const id of rawIds) {
+    if (!state.nodes[id]) return { error: `Node "${id}" not found.` };
+  }
+  const ids = payloadSelection(state, rawIds);
+  if (ids.length === 0) {
+    if (rawIds.some((id) => isLockedForMutation(state, id))) {
+      return { error: "Built-in and locked root nodes cannot be moved or copied." };
+    }
+    return { error: `Nothing to ${verb}.` };
+  }
+  return { ids };
+}
+
+function validateDestination(
+  state: DocumentState,
+  parentId: NodeId,
+): { parent: DocNode } | { error: string } {
+  if (parentId === state.rootId) {
+    return { error: "Cannot add a child to the document root." };
+  }
+  const parent = state.nodes[parentId];
+  if (!parent) return { error: `Destination folder "${parentId}" not found.` };
+  if (isExtraRootSubtree(state, parentId)) {
+    return { error: "This root-level node is read-only." };
+  }
+  if (parent.kind !== "folder") {
+    return { error: "Destination is not a folder." };
+  }
+  return { parent };
+}
+
+function cloneRawDeep(raw: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(raw)) {
+    if (key === "children") continue;
+    setOwn(out, key, cloneJsonValue(raw[key]));
+  }
+  return out;
+}
+
+/** Deep immutable snapshot of selected subtrees (used by copy/clipboard). */
+export function snapshotSubtrees(
+  state: DocumentState,
+  ids: readonly NodeId[],
+): CopiedTreeNode[] {
+  const snapshotNode = (id: NodeId): CopiedTreeNode => {
+    const node = state.nodes[id];
+    return {
+      oldId: id,
+      raw: cloneRawDeep(node.raw),
+      children: node.children.map(snapshotNode),
+    };
+  };
+  return ids.map(snapshotNode);
+}
+
+interface TempCopy {
+  oldId: NodeId;
+  newId: NodeId;
+  parentId: NodeId;
+  raw: Record<string, unknown>;
+  children: TempCopy[];
+}
+
+/**
+ * Materializes copied subtrees into a state at `insertIndex` of `parentId`,
+ * assigning fresh guids/ids/timestamps, dropping `root`, deep-cloning unknown
+ * fields and rewriting copied `place:parent=` references.
+ */
+export function insertCopiedTrees(
+  state: DocumentState,
+  trees: readonly CopiedTreeNode[],
+  parentId: NodeId,
+  insertIndex: number,
+  env: OperationEnv,
+): OperationResult {
+  if (trees.length === 0) return failure(state, "Nothing to copy.");
+  const destCheck = validateDestination(state, parentId);
+  if ("error" in destCheck) return failure(state, destCheck.error);
+
+  for (const tree of trees) {
+    if (
+      state.nodes[tree.oldId] &&
+      (parentId === tree.oldId || isDescendant(state, parentId, tree.oldId))
+    ) {
+      return failure(state, "Cannot copy a node into itself or its descendants.");
+    }
+  }
+
+  const takenGuids = new Set<string>();
+  for (const id of Object.keys(state.nodes)) takenGuids.add(id);
+
+  const takenIds = new Set<number>();
+  for (const node of Object.values(state.nodes)) {
+    const id = node.raw.id;
+    if (typeof id === "number" && Number.isSafeInteger(id) && id >= 1) takenIds.add(id);
+  }
+
+  let nextHighWater = state.nextId;
+  const takeGuid = (): string | null => {
+    for (let attempt = 0; attempt < 1000; attempt += 1) {
+      const candidate = env.newGuid(takenGuids);
+      if (
+        typeof candidate === "string" &&
+        GUID_RE.test(candidate) &&
+        !takenGuids.has(candidate)
+      ) {
+        takenGuids.add(candidate);
+        return candidate;
+      }
+    }
+    return null;
+  };
+
+  const takeId = (): number => {
+    for (let attempt = 0; attempt < 500; attempt += 1) {
+      const candidate = env.allocId();
+      if (
+        Number.isSafeInteger(candidate) &&
+        candidate >= 1 &&
+        candidate >= nextHighWater &&
+        !takenIds.has(candidate)
+      ) {
+        takenIds.add(candidate);
+        nextHighWater = candidate + 1;
+        return candidate;
+      }
+    }
+    let fallback = nextHighWater;
+    while (takenIds.has(fallback)) fallback += 1;
+    takenIds.add(fallback);
+    nextHighWater = fallback + 1;
+    return fallback;
+  };
+
+  const now = env.now();
+  const temps: TempCopy[] = [];
+  let allocationFailed = false;
+
+  const materialize = (tree: CopiedTreeNode, newParentId: NodeId): TempCopy | null => {
+    const newId = takeGuid();
+    if (!newId) {
+      allocationFailed = true;
+      return null;
+    }
+    const newNumericId = takeId();
+    let raw = cloneRawDeep(tree.raw);
+    raw = withRawField(raw, "guid", newId);
+    raw = withRawField(raw, "id", newNumericId);
+    raw = withRawField(raw, "dateAdded", now);
+    raw = withRawField(raw, "lastModified", now);
+    raw = withoutRawField(raw, "root");
+    const temp: TempCopy = {
+      oldId: tree.oldId,
+      newId,
+      parentId: newParentId,
+      raw,
+      children: [],
+    };
+    temps.push(temp);
+    for (const child of tree.children) {
+      const childTemp = materialize(child, newId);
+      if (!childTemp) return null;
+      temp.children.push(childTemp);
+    }
+    return temp;
+  };
+
+  const topTemps: TempCopy[] = [];
+  for (const tree of trees) {
+    const temp = materialize(tree, parentId);
+    if (!temp || allocationFailed) {
+      return failure(state, "Could not allocate fresh identities for the copy.");
+    }
+    topTemps.push(temp);
+  }
+
+  // Rewrite place:parent=<copied guid> after the full old->new map exists.
+  const guidMap = new Map<string, string>();
+  for (const temp of temps) guidMap.set(temp.oldId, temp.newId);
+  for (const temp of temps) {
+    temp.raw = rewriteCopiedReferences(temp.raw, guidMap);
+  }
+
+  const newNodes: Record<NodeId, DocNode> = { ...state.nodes };
+  for (const temp of temps) {
+    const node: DocNode = {
+      id: temp.newId,
+      kind: getKindFromObject(temp.raw),
+      parentId: temp.parentId,
+      children: temp.children.map((child) => child.newId),
+      raw: temp.raw,
+    };
+    setOwn(newNodes, temp.newId, node);
+  }
+
+  const dest = state.nodes[parentId];
+  const clamped = Math.max(0, Math.min(insertIndex, dest.children.length));
+  const insertedIds = topTemps.map((temp) => temp.newId);
+  const destChildren = [
+    ...dest.children.slice(0, clamped),
+    ...insertedIds,
+    ...dest.children.slice(clamped),
+  ];
+  newNodes[parentId] = {
+    ...dest,
+    children: destChildren,
+    raw: touchNodeRaw(dest.raw, now),
+  };
+
+  return {
+    state: {
+      ...state,
+      nodes: newNodes,
+      nextId: Math.max(state.nextId, nextHighWater),
+      dirty: true,
+    },
+    ok: true,
+    changed: true,
+    insertedIds,
+    destinationParentId: parentId,
+  };
+}
+
+/**
+ * Copy selected subtrees. Fresh guid+id for every node, fresh timestamps,
+ * no title suffix, deep-cloned unknown fields, place references rewritten.
+ * `insertIndex` is an index into the destination's existing children.
+ */
+export function copyNodes(
+  state: DocumentState,
+  rawIds: readonly NodeId[],
+  parentId: NodeId,
+  insertIndex: number,
+  env: OperationEnv,
+): OperationResult {
+  const payload = resolvePayloadIds(state, rawIds, "copy");
+  if ("error" in payload) return failure(state, payload.error);
+  const destCheck = validateDestination(state, parentId);
+  if ("error" in destCheck) return failure(state, destCheck.error);
+
+  for (const id of payload.ids) {
+    if (parentId === id || isDescendant(state, parentId, id)) {
+      return failure(state, "Cannot copy a node into itself or its descendants.");
+    }
+  }
+
+  const trees = snapshotSubtrees(state, payload.ids);
+  return insertCopiedTrees(state, trees, parentId, insertIndex, env);
+}
+
+/**
+ * Move/reorder/reparent selected nodes. `insertIndex` is an index into the
+ * destination's children after moved payload nodes have been removed (matching
+ * resolveDrop's computed index). No-op moves return changed: false without
+ * touching timestamps.
+ */
+export function moveNodes(
+  state: DocumentState,
+  rawIds: readonly NodeId[],
+  parentId: NodeId,
+  insertIndex: number,
+  env: OperationEnv,
+): OperationResult {
+  const payload = resolvePayloadIds(state, rawIds, "move");
+  if ("error" in payload) return failure(state, payload.error);
+  const ids = payload.ids;
+
+  const destCheck = validateDestination(state, parentId);
+  if ("error" in destCheck) return failure(state, destCheck.error);
+
+  for (const id of ids) {
+    if (parentId === id || isDescendant(state, parentId, id)) {
+      return failure(state, "Cannot move a node into itself or its descendants.");
+    }
+  }
+
+  const idSet = new Set(ids);
+
+  // D14 mutation guard: never move the last direct child out of a built-in root.
+  for (const builtin of BUILTIN_FOLDER_ROOTS) {
+    const rootNode = state.nodes[builtin.guid];
+    if (!rootNode) continue;
+    if (!rootNode.children.some((childId) => idSet.has(childId))) continue;
+    const remaining = rootNode.children.filter((childId) => !idSet.has(childId));
+    if (remaining.length === 0 && parentId !== builtin.guid) {
+      const label = friendlyLabelForMarker(rootNode.raw.root) ?? builtin.label;
+      return failure(state, `Cannot empty the built-in root "${label}".`);
+    }
+  }
+
+  const affectedParents = new Set<NodeId>();
+  for (const id of ids) {
+    const oldParent = state.nodes[id].parentId;
+    if (oldParent) affectedParents.add(oldParent);
+  }
+
+  const newNodes: Record<NodeId, DocNode> = { ...state.nodes };
+  for (const pid of affectedParents) {
+    const parent = newNodes[pid];
+    newNodes[pid] = {
+      ...parent,
+      children: parent.children.filter((childId) => !idSet.has(childId)),
+    };
+  }
+
+  const destBefore = newNodes[parentId];
+  const insertAt = Math.max(0, Math.min(insertIndex, destBefore.children.length));
+  const destChildren = [...destBefore.children];
+  destChildren.splice(insertAt, 0, ...ids);
+  newNodes[parentId] = { ...destBefore, children: destChildren };
+
+  for (const id of ids) {
+    newNodes[id] = { ...newNodes[id], parentId };
+  }
+
+  let changed = false;
+  for (const id of ids) {
+    if (state.nodes[id].parentId !== parentId) changed = true;
+  }
+  const touchedParents = new Set<NodeId>([...affectedParents, parentId]);
+  for (const pid of touchedParents) {
+    if (!arraysEqual(state.nodes[pid].children, newNodes[pid].children)) changed = true;
+  }
+  if (!changed) {
+    return { state, ok: true, changed: false, noOp: true };
+  }
+
+  const now = env.now();
+  for (const id of ids) {
+    const node = newNodes[id];
+    newNodes[id] = { ...node, raw: touchNodeRaw(node.raw, now) };
+  }
+  for (const pid of touchedParents) {
+    const parent = newNodes[pid];
+    newNodes[pid] = { ...parent, raw: touchNodeRaw(parent.raw, now) };
+  }
+
+  return {
+    state: { ...state, nodes: newNodes, dirty: true },
+    ok: true,
+    changed: true,
+    insertedIds: [...ids],
+    destinationParentId: parentId,
+  };
+}
+
+/** Resolve a drop and apply the corresponding move/copy command. */
+export function applyDrop(
+  state: DocumentState,
+  mode: DropMode,
+  payloadIds: readonly NodeId[],
+  target: DropTarget,
+  env: OperationEnv,
+): OperationResult {
+  const resolved = resolveDrop(mode, payloadIds, target, state);
+  if (!resolved.ok) return failure(state, resolved.error);
+  if (mode === "move" && resolved.noOp) {
+    return { state, ok: true, changed: false, noOp: true };
+  }
+  const result =
+    mode === "move"
+      ? moveNodes(state, resolved.payloadIds, resolved.parentId, resolved.index, env)
+      : copyNodes(state, resolved.payloadIds, resolved.parentId, resolved.index, env);
+  if (!result.ok) return result;
+  return { ...result, destinationParentId: resolved.parentId };
+}
+
+/**
+ * Edit title/uri/tags on one node. Invalid edits never mutate state,
+ * timestamps or history; committing identical values is a no-op.
+ */
+export function editNode(
+  state: DocumentState,
+  nodeId: NodeId,
+  patch: NodeEditPatch,
+  env: OperationEnv,
+): OperationResult {
+  const node = state.nodes[nodeId];
+  if (!node) return failure(state, `Node "${nodeId}" not found.`);
+  if (isLockedForMutation(state, nodeId)) {
+    return failure(state, "This node is read-only.");
+  }
+  if (node.kind === "opaque") {
+    return failure(state, "Opaque node fields are read-only.");
+  }
+
+  const warnings: string[] = [];
+  let newRaw = node.raw;
+  let changed = false;
+
+  if (patch.title !== undefined) {
+    const check = validateFieldEdit(node.kind, "title", patch.title);
+    if (!check.ok) return failure(state, check.error ?? "Invalid title.");
+    if (check.warning) warnings.push(check.warning);
+    if (node.raw.title !== check.normalized) {
+      newRaw = withRawField(newRaw, "title", check.normalized);
+      changed = true;
+    }
+  }
+
+  if (patch.uri !== undefined) {
+    const check = validateFieldEdit(node.kind, "uri", patch.uri);
+    if (!check.ok) return failure(state, check.error ?? "Invalid URI.");
+    if (check.warning) warnings.push(check.warning);
+    if (node.raw.uri !== check.normalized) {
+      newRaw = withRawField(newRaw, "uri", check.normalized);
+      changed = true;
+    }
+  }
+
+  if (patch.tags !== undefined) {
+    const check = validateFieldEdit(node.kind, "tags", patch.tags);
+    if (!check.ok) return failure(state, check.error ?? "Invalid tags.");
+    if (check.warning) warnings.push(check.warning);
+    if (check.normalized === undefined) {
+      if (hasOwn(node.raw, "tags")) {
+        newRaw = withoutRawField(newRaw, "tags");
+        changed = true;
+      }
+    } else if (node.raw.tags !== check.normalized) {
+      newRaw = withRawField(newRaw, "tags", check.normalized);
+      changed = true;
+    }
+  }
+
+  if (!changed) {
+    return { state, ok: true, changed: false, noOp: true, warnings };
+  }
+
+  const now = env.now();
+  const newNodes: Record<NodeId, DocNode> = { ...state.nodes };
+  newNodes[nodeId] = { ...node, raw: touchNodeRaw(newRaw, now) };
+
+  if (node.parentId) {
+    const parent = state.nodes[node.parentId];
+    if (parent) {
+      newNodes[node.parentId] = { ...parent, raw: touchNodeRaw(parent.raw, now) };
+    }
+  }
+
+  return {
+    state: { ...state, nodes: newNodes, dirty: true },
+    ok: true,
+    changed: true,
+    warnings: warnings.length > 0 ? warnings : undefined,
+  };
+}

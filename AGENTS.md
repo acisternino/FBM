@@ -10,7 +10,7 @@ The example document used for manual inspection and test fixtures is `/home/andr
 
 ## Current status
 
-**Milestone 1 complete (awaiting user review).** Wails v3.2.0 React-TS scaffold, Go `internal/docsvc` thin file shell (native dialogs, raw UTF-8 bytes, fingerprint, atomic Save As), `FileProvider` seam with Wails and fake implementations, Vitest + RTL + Playwright harness, provisional vertical slice (loads example fixture, shows raw node count, saves 2-space indented copy), and real-WebView pointer DnD spike (custom pointer layer chosen; see `docs/dnd-spike.md`). Next: Milestone 2 (§15) — Places raw layer, pre-scan, adapter and model. Do not proceed past Milestone 1 until the user reviews it.
+**Milestone 2 complete (awaiting user review).** Milestone 1 delivered the Wails v3.2.0 React-TS scaffold, thin Go `internal/docsvc` file shell (native dialogs, raw UTF-8 bytes, fingerprint, atomic Save As), `FileProvider` seam, Vitest + Playwright harness, provisional vertical slice and real-WebView pointer DnD spike (custom pointer layer chosen; see `docs/dnd-spike.md`). Milestone 2 added `frontend/src/schema/places/` (prescan fail-closed, RawDocument occurrence tree, validation/repair offers, projection/serialization, adapter hooks, copy reference rewriting) and `frontend/src/model/` (move/copy/edit, sort with separator sections, pure `resolveDrop`, selection, clipboard, undo/redo history) with fixture-based unit tests. Next: Milestone 3 (§15) — application shell + read-only dual-pane tree UI + 20k-node benchmark. Do not proceed past Milestone 2 until the user reviews it.
 
 ## Working agreements
 
