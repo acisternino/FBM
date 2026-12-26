@@ -1,0 +1,125 @@
+package docsvc
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+const examplePath = "/home/andrea/Development/bookmarks-2026-12-26.json"
+
+func TestOpenPathRoundTripsRawBytes(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sample.json")
+	raw := []byte("{\"guid\":\"root________\",\"title\":\"\",\"children\":[]}\n")
+	if err := os.WriteFile(path, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := NewDocumentService("")
+	opened, err := svc.OpenPath(path)
+	if err != nil {
+		t.Fatalf("OpenPath: %v", err)
+	}
+	if opened.Path != path {
+		t.Fatalf("path = %q, want %q", opened.Path, path)
+	}
+	if opened.Content != string(raw) {
+		t.Fatalf("content = %q, want %q", opened.Content, raw)
+	}
+	if opened.Fingerprint.Size != int64(len(raw)) {
+		t.Fatalf("size = %d, want %d", opened.Fingerprint.Size, len(raw))
+	}
+	want := FingerprintBytes(raw, mustModTime(t, path))
+	if opened.Fingerprint.SHA256 != want.SHA256 || opened.Fingerprint.MTime != want.MTime {
+		t.Fatalf("fingerprint = %+v, want %+v", opened.Fingerprint, want)
+	}
+}
+
+func TestOpenPathRejectsDirectory(t *testing.T) {
+	svc := NewDocumentService("")
+	if _, err := svc.OpenPath(t.TempDir()); err == nil {
+		t.Fatal("expected error opening a directory")
+	}
+}
+
+func TestSaveCopyToPathWritesRawContent(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "copy.json")
+	content := "{\n  \"title\": \"copy\"\n}\n"
+
+	svc := NewDocumentService("")
+	saved, err := svc.SaveCopyToPath(target, content)
+	if err != nil {
+		t.Fatalf("SaveCopyToPath: %v", err)
+	}
+	if saved.Path != target {
+		t.Fatalf("path = %q", saved.Path)
+	}
+	got, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != content {
+		t.Fatalf("content = %q", got)
+	}
+	if saved.Fingerprint.Size != int64(len(content)) {
+		t.Fatalf("fingerprint size = %d", saved.Fingerprint.Size)
+	}
+}
+
+func TestOpenStartupBehavior(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "startup.json")
+	if err := os.WriteFile(path, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	empty := NewDocumentService("")
+	opened, err := empty.OpenStartup()
+	if err != nil || opened != nil {
+		t.Fatalf("empty startup = (%v, %v), want (nil, nil)", opened, err)
+	}
+
+	svc := NewDocumentService(path)
+	opened, err = svc.OpenStartup()
+	if err != nil {
+		t.Fatalf("OpenStartup: %v", err)
+	}
+	if opened == nil || opened.Path != path || opened.Content != "{}" {
+		t.Fatalf("unexpected startup result: %+v", opened)
+	}
+}
+
+func TestOpenExampleReadOnly(t *testing.T) {
+	info, err := os.Stat(examplePath)
+	if err != nil {
+		t.Skipf("example fixture not available: %v", err)
+	}
+	beforeMod := info.ModTime()
+	beforeSize := info.Size()
+
+	svc := NewDocumentService("")
+	opened, err := svc.OpenPath(examplePath)
+	if err != nil {
+		t.Fatalf("OpenPath(example): %v", err)
+	}
+	if opened.Fingerprint.Size != beforeSize {
+		t.Fatalf("size = %d, want %d", opened.Fingerprint.Size, beforeSize)
+	}
+	if len(opened.Content) != int(beforeSize) {
+		t.Fatalf("content length = %d, want %d", len(opened.Content), beforeSize)
+	}
+	if !bytes.Contains([]byte(opened.Content), []byte(`"guid":"root________"`)) {
+		t.Fatal("example content missing expected root guid")
+	}
+
+	after, err := os.Stat(examplePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !after.ModTime().Equal(beforeMod) || after.Size() != beforeSize {
+		t.Fatal("example fixture was modified by read-only test")
+	}
+}

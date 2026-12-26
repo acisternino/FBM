@@ -2,6 +2,10 @@
 .DS_Store
 Thumbs.db
 
+# Wails
+.task/
+.wails/
+
 # Editors / IDEs
 .idea/
 .vscode/
@@ -31,3 +35,6 @@ build/bin/
 .env.*
 *.log
 *.tmp
+
+# Wails generated Linux desktop entry
+build/linux/fbm.desktop

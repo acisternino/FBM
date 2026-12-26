@@ -10,7 +10,7 @@ The example document used for manual inspection and test fixtures is `/home/andr
 
 ## Current status
 
-Repository bootstrapped with planning docs only. No application code yet. Implementation begins at **Milestone 1** (§15 of the plan) and proceeds milestone by milestone.
+**Milestone 1 complete (awaiting user review).** Wails v3.2.0 React-TS scaffold, Go `internal/docsvc` thin file shell (native dialogs, raw UTF-8 bytes, fingerprint, atomic Save As), `FileProvider` seam with Wails and fake implementations, Vitest + RTL + Playwright harness, provisional vertical slice (loads example fixture, shows raw node count, saves 2-space indented copy), and real-WebView pointer DnD spike (custom pointer layer chosen; see `docs/dnd-spike.md`). Next: Milestone 2 (§15) — Places raw layer, pre-scan, adapter and model. Do not proceed past Milestone 1 until the user reviews it.
 
 ## Working agreements
 
@@ -25,7 +25,8 @@ Repository bootstrapped with planning docs only. No application code yet. Implem
 
 - Go 1.27.5, Node.js v24.22.3, npm 11.19.1, `wails3` v3.2.0 on `PATH`, git 2.98.0.
 - Wails v3 requires Go 1.26+, Node/npm for the frontend, and on Linux GTK4 + WebKitGTK 6.0 (Ubuntu 24.04+/Debian 13+). Run `wails3 doctor` when in doubt.
-- Frontend tooling beyond Node/npm may still be missing; check and ask before installing.
+- Project-local frontend dependencies are installed in `frontend/` (`npm install`); Playwright uses system `/usr/bin/chromium-browser` when present (override with `PLAYWRIGHT_CHROMIUM_EXECUTABLE`). Playwright WebKit binaries are not installed; ask before downloading browser binaries.
+- Local verification commands: `wails3 task build`, `wails3 task test`, `wails3 task test:e2e`, `wails3 task typecheck`.
 
 ## Architecture guardrails
 
