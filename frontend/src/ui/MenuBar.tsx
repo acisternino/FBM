@@ -92,9 +92,9 @@ export function MenuBar() {
     menu: MenuDef,
     menuIndex: number,
   ) => {
-    event.stopPropagation();
     const key = event.key;
     if (key === "ArrowRight" || key === "ArrowLeft") {
+      event.stopPropagation();
       event.preventDefault();
       const delta = key === "ArrowRight" ? 1 : -1;
       const next = MENUS[(menuIndex + delta + MENUS.length) % MENUS.length];
@@ -107,20 +107,22 @@ export function MenuBar() {
       return;
     }
     if (key === "ArrowDown" || key === "Enter" || key === " ") {
+      event.stopPropagation();
       event.preventDefault();
       setFocusedMenu(menu.id);
       setOpenMenu(menu.id);
       return;
     }
     if (key === "Escape" && openMenu) {
+      event.stopPropagation();
       event.preventDefault();
       closeMenu(true);
     }
   };
 
   const handleMenuKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    event.stopPropagation();
     if (!openMenu) return;
+    event.stopPropagation();
     const key = event.key;
     const menuIndex = MENUS.findIndex((m) => m.id === openMenu);
     const buttons = Array.from(

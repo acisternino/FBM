@@ -63,7 +63,7 @@ export function AppShell() {
         return;
       }
       const target = event.target as HTMLElement | null;
-      if (target?.closest('[role="menu"], [role="menubar"], [role="dialog"]')) return;
+      if (target?.closest('[role="menu"], [role="dialog"]')) return;
 
       const inTextInput = Boolean(
         target &&

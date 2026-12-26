@@ -932,6 +932,13 @@ describe("Preferences dialog", () => {
     expect(screen.queryByTestId("preferences-dialog")).not.toBeInTheDocument();
     expect(document.activeElement).toBe(fileTrigger);
 
+    // The shortcut still works while focus is restored on the File menu trigger.
+    await user.keyboard("{Control>},{/Control}");
+    expect(screen.getByTestId("preferences-dialog")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByTestId("preferences-dialog")).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(fileTrigger);
+
     // Escape and backdrop close, restoring focus to the opener.
     const toolbarOpen = screen.getByTestId("toolbar-open");
     toolbarOpen.focus();
