@@ -73,8 +73,6 @@ export function isCommandEnabled(id: CommandId, state: AppStoreState): boolean {
     case "clipboard.copy":
     case "clipboard.paste":
     case "contextMenu.open":
-    case "tree.reorderUp":
-    case "tree.reorderDown":
     case "input.commit":
     case "input.cancel":
       return false;
@@ -98,6 +96,8 @@ export function isCommandEnabled(id: CommandId, state: AppStoreState): boolean {
     case "tree.toggleSelection":
     case "tree.selectAll":
     case "tree.clearSelection":
+    case "tree.reorderUp":
+    case "tree.reorderDown":
       return hasDoc;
     default:
       return false;
@@ -188,6 +188,12 @@ export function dispatchCommand(
       return true;
     case "tree.clearSelection":
       state.clearSelection(activePane);
+      return true;
+    case "tree.reorderUp":
+      state.reorderSelection(-1);
+      return true;
+    case "tree.reorderDown":
+      state.reorderSelection(1);
       return true;
     default:
       return false;

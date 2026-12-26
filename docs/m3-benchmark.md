@@ -36,6 +36,10 @@ after forced GC.
 | Heap delta for rendered tree | **+2.46 MB** |
 | Undo history (100 snapshots on 20k doc) | **+37.58 MB** (~376 KB/entry) |
 
+### Post-Milestone 4 re-measurement
+
+Re-running the unchanged harness after the Milestone 4 pointer-DnD layer was mounted in the shell produced: virtualized median **112.1 ms** render / **42.5 ms** selection update / **74** DOM rows / **+2.54 MB** heap; non-virtualized **7,868.1 ms** / **612.3 ms** / **39,998** rows / **+179.69 MB**; history **+37.58 MB**. All assertions pass and both M3 decisions are unchanged.
+
 ## Decision (before DnD / Milestone 4)
 
 - **Virtualization: enabled.** Non-virtualized rendering of 20k nodes in two panes

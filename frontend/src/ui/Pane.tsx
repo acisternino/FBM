@@ -4,6 +4,7 @@ import { getCutNodeIds } from "../model/clipboard";
 import { getVisibleRowEntries } from "../model/selection";
 import { isMacPlatform } from "../keys/platform";
 import { useAppStore, useAppStoreApi } from "./AppStoreContext";
+import { useTreeDndView } from "../dnd/TreeDndContext";
 import { TreeRow } from "./TreeRow";
 import { isVirtualizationEnabled } from "./virtualization";
 
@@ -14,6 +15,7 @@ export function Pane({ paneId }: { paneId: PaneId }) {
   const activePane = useAppStore((s) => s.view.activePane);
   const focusTreeRequest = useAppStore((s) => s.focusTreeRequest);
   const clipboard = useAppStore((s) => s.clipboard);
+  const dnd = useTreeDndView();
   const isMac = useMemo(() => isMacPlatform(), []);
 
   const isActive = activePane === paneId;
@@ -29,6 +31,12 @@ export function Pane({ paneId }: { paneId: PaneId }) {
 
   const cutSet = useMemo(() => new Set(getCutNodeIds(clipboard)), [clipboard]);
   const selectionSet = useMemo(() => new Set(paneState.selection), [paneState.selection]);
+  const dragPayloadSet = useMemo(
+    () => (dnd.active ? new Set(dnd.payloadIds) : new Set<string>()),
+    [dnd.active, dnd.payloadIds],
+  );
+  const paneDropIndicator =
+    dnd.dropIndicator && dnd.dropIndicator.paneId === paneId ? dnd.dropIndicator : null;
 
   // Fixed-row-height virtualized window (enabled after the Milestone 3
   // 20k-node benchmark showed the non-virtualized 2-pane DOM was too heavy).
@@ -193,6 +201,10 @@ export function Pane({ paneId }: { paneId: PaneId }) {
                   selected={selectionSet.has(id)}
                   cursor={paneState.cursorId === id}
                   cut={cutSet.has(id)}
+                  dragging={dragPayloadSet.has(id)}
+                  dropZone={
+                    paneDropIndicator?.rowId === id ? paneDropIndicator.zone : null
+                  }
                   isMac={isMac}
                 />
               );

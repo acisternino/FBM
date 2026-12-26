@@ -19,6 +19,9 @@
   --warn-bg: #fff4e5;
   --icon-folder: #a16207;
   --icon-bookmark: #475569;
+  --drop-indicator: #0a64d8;
+  --drop-into-bg: #cfe1fb;
+  --drop-invalid: #b42318;
   --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   --menu-height: 28px;
@@ -50,6 +53,9 @@
     --warn-bg: #3a2d12;
     --icon-folder: #e0b155;
     --icon-bookmark: #a9b4c4;
+    --drop-indicator: #7db2ff;
+    --drop-into-bg: #2c4262;
+    --drop-invalid: #ff8a80;
   }
 }
 

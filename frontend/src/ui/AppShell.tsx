@@ -4,6 +4,7 @@ import { isAppDirty } from "../model/store";
 import { isMacPlatform } from "../keys/platform";
 import { resolveKeyCommand } from "../keys/keymap";
 import { setWindowTitle } from "../platform";
+import { TreeDndProvider } from "../dnd/TreeDndContext";
 import { AboutDialog } from "./AboutDialog";
 import { useAppStore, useAppStoreApi } from "./AppStoreContext";
 import { MenuBar } from "./MenuBar";
@@ -89,7 +90,9 @@ export function AppShell() {
     <div className="app-shell" data-testid="app-shell">
       <MenuBar />
       <Toolbar />
-      <Workspace />
+      <TreeDndProvider>
+        <Workspace />
+      </TreeDndProvider>
       <StatusBar />
       {aboutOpen && <AboutDialog />}
     </div>

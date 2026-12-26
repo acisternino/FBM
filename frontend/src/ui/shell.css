@@ -254,6 +254,7 @@
 .tree-row {
   position: relative;
   height: var(--row-height);
+  touch-action: none;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -290,6 +291,96 @@
 
 .tree-row.cut {
   opacity: 0.5;
+}
+
+.tree-row.drag-source {
+  opacity: 0.55;
+}
+
+.tree-row.drop-before::before,
+.tree-row.drop-after::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  height: 2px;
+  background: var(--drop-indicator);
+  border-radius: 1px;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.tree-row.drop-before::before {
+  top: -1px;
+}
+
+.tree-row.drop-after::after {
+  bottom: -1px;
+}
+
+.tree-row.drop-into {
+  background: var(--drop-into-bg);
+  box-shadow: inset 0 0 0 2px var(--drop-indicator);
+  z-index: 1;
+}
+
+/* ---------- Pointer drag preview ---------- */
+
+.dnd-drag-preview {
+  position: fixed;
+  z-index: 400;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(420px, calc(100vw - 24px));
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+  font-size: 12px;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.dnd-drag-preview[data-mode="copy"] {
+  border-color: var(--drop-indicator);
+}
+
+.dnd-drag-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.dnd-badge {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.dnd-drag-preview[data-mode="copy"] .dnd-badge {
+  border-color: var(--drop-indicator);
+  color: var(--drop-indicator);
+}
+
+.dnd-reason {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--drop-invalid);
+  font-size: 11px;
 }
 
 .tree-row-separator {

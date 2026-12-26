@@ -15,6 +15,7 @@ import type {
   ValidationReport,
 } from "./types";
 import {
+  createOperationEnv,
   loadPlacesBackup,
   prepareSave,
   type RawDocument,
@@ -22,13 +23,19 @@ import {
 import {
   getCommandTargets,
   getVisibleRows,
+  payloadSelection,
   reconcileCollapse,
   reconcilePaneState,
+  selectInsertedInPane,
   selectRange,
   toggleSelection,
 } from "./selection";
+import { applyDrop, moveNodes } from "./operations";
+import type { DropMode, DropTarget } from "./dnd";
+import { isExtraRootSubtree } from "./guards";
 import { createClipboard, type ClipboardState } from "./clipboard";
 import {
+  commitHistory,
   createHistory,
   redoHistory,
   undoHistory,
@@ -64,6 +71,14 @@ export interface CursorMoveOptions {
 }
 
 export type CursorMovement = "up" | "down" | "home" | "end" | "pageUp" | "pageDown";
+
+export interface DropActionResult {
+  ok: boolean;
+  changed: boolean;
+  noOp?: boolean;
+  error?: string;
+  message?: string;
+}
 
 export interface AppStoreState {
   history: HistoryState | null;
@@ -101,6 +116,20 @@ export interface AppStoreState {
   selectAllVisible(paneId: PaneId): void;
   clearSelection(paneId: PaneId): void;
   focusTitleField(): void;
+  prepareDragSelection(
+    paneId: PaneId,
+    rowId: NodeId,
+    wasSelected: boolean,
+    beforeSelection: readonly NodeId[],
+  ): NodeId[];
+  dropNodes(
+    mode: DropMode,
+    payloadIds: readonly NodeId[],
+    sourcePane: PaneId,
+    targetPane: PaneId,
+    target: DropTarget,
+  ): DropActionResult;
+  reorderSelection(direction: -1 | 1): boolean;
   undo(): void;
   redo(): void;
   quitApp(): void;
@@ -165,6 +194,22 @@ function applyViewFocus(doc: DocumentState, view: ViewState, focus: ViewFocus): 
     }
   });
   return next;
+}
+
+function snapshotViewFocus(view: ViewState): ViewFocus {
+  return {
+    activePane: view.activePane,
+    panes: {
+      left: {
+        selection: [...view.panes.left.selection],
+        cursorId: view.panes.left.cursorId,
+      },
+      right: {
+        selection: [...view.panes.right.selection],
+        cursorId: view.panes.right.cursorId,
+      },
+    },
+  };
 }
 
 function reconcileViewWithDoc(doc: DocumentState, view: ViewState): ViewState {
@@ -638,6 +683,214 @@ export function createAppStore(provider: FileProvider) {
           inspectorOpen: true,
           focusTitleRequest: state.focusTitleRequest + 1,
         });
+      },
+
+      prepareDragSelection(paneId, rowId, wasSelected, beforeSelection) {
+        const state = get();
+        const doc = presentDoc();
+        if (!doc) return [];
+        const pane = state.view.panes[paneId];
+        const visible = getVisibleRows(doc, pane.expanded);
+        if (!visible.includes(rowId)) return [];
+        const payload = wasSelected
+          ? payloadSelection(doc, beforeSelection)
+          : payloadSelection(doc, [rowId]);
+        if (payload.length === 0) return [];
+        const visibleSet = new Set(visible);
+        let selection: NodeId[];
+        let anchorId = pane.anchorId;
+        if (wasSelected) {
+          const beforeSet = new Set(beforeSelection);
+          selection = visible.filter((id) => beforeSet.has(id));
+        } else {
+          selection = [rowId];
+          anchorId = rowId;
+        }
+        selection = selection.filter((id) => visibleSet.has(id));
+        const nextView = produce(state.view, (draft) => {
+          draft.activePane = paneId;
+          const draftPane = draft.panes[paneId];
+          draftPane.selection = selection;
+          draftPane.cursorId = rowId;
+          draftPane.anchorId = anchorId;
+        });
+        set({
+          view: nextView,
+          inspectorOpen: selection.length === 1 ? true : state.inspectorOpen,
+          status: null,
+        });
+        return payload;
+      },
+
+      dropNodes(mode, payloadIds, sourcePane, targetPane, target) {
+        const state = get();
+        const doc = presentDoc();
+        if (!doc || state.repair) {
+          return { ok: false, changed: false, error: "No editable document is open." };
+        }
+        const env = createOperationEnv({
+          now: () => Date.now() * 1000,
+          nextId: doc.nextId,
+        });
+        const result = applyDrop(doc, mode, payloadIds, target, env);
+        if (!result.ok) {
+          const reason = result.error ?? "Invalid drop target.";
+          set({ status: nextStatus(`Drop rejected: ${reason}`, "error") });
+          return { ok: false, changed: false, error: reason };
+        }
+        if (!result.changed) {
+          set({ status: nextStatus("No change") });
+          return { ok: true, changed: false, noOp: true };
+        }
+        const nextDoc = result.state;
+        const beforeFocus = snapshotViewFocus(state.view);
+        const insertedIds = result.insertedIds ?? [];
+        const parentId =
+          result.destinationParentId ??
+          (target.zone === "into"
+            ? target.targetId
+            : doc.nodes[target.targetId]?.parentId ?? doc.rootId);
+        const nextPanes = { ...state.view.panes };
+        nextPanes[targetPane] = selectInsertedInPane(
+          nextDoc,
+          state.view.panes[targetPane],
+          parentId,
+          insertedIds,
+        );
+        if (mode === "move" && sourcePane !== targetPane) {
+          const movedSet = new Set(insertedIds);
+          const source = state.view.panes[sourcePane];
+          const selection = source.selection.filter((id) => !movedSet.has(id));
+          const cursorId =
+            source.cursorId && movedSet.has(source.cursorId) ? null : source.cursorId;
+          const anchorId =
+            source.anchorId && movedSet.has(source.anchorId) ? null : source.anchorId;
+          nextPanes[sourcePane] = reconcilePaneState(
+            nextDoc,
+            { ...source, selection, cursorId, anchorId },
+            source.expanded,
+          );
+        }
+        const nextView: ViewState = { activePane: targetPane, panes: nextPanes };
+        const afterFocus = snapshotViewFocus(nextView);
+        const label = mode === "copy" ? "Copy" : "Move";
+        const history = state.history
+          ? commitHistory(state.history, nextDoc, {
+              label,
+              viewBefore: beforeFocus,
+              viewAfter: afterFocus,
+            })
+          : null;
+        const count = insertedIds.length;
+        const message = `${mode === "copy" ? "Copied" : "Moved"} ${count} item${count === 1 ? "" : "s"}`;
+        set({
+          history,
+          view: nextView,
+          focusTreeRequest: state.focusTreeRequest + 1,
+          inspectorOpen: insertedIds.length === 1 ? true : state.inspectorOpen,
+          status: nextStatus(message),
+        });
+        return { ok: true, changed: true, message };
+      },
+
+      reorderSelection(direction) {
+        const state = get();
+        const doc = presentDoc();
+        if (!doc || state.repair) return false;
+        const paneId = state.view.activePane;
+        const pane = state.view.panes[paneId];
+        const payload = payloadSelection(doc, pane.selection);
+        if (payload.length === 0) {
+          set({ status: nextStatus("Select one or more rows to reorder.") });
+          return false;
+        }
+        const parentIds = new Set(payload.map((id) => doc.nodes[id]?.parentId ?? null));
+        if (parentIds.size !== 1 || parentIds.has(null)) {
+          set({ status: nextStatus("Select rows in the same folder to reorder.") });
+          return false;
+        }
+        const parentId = [...parentIds][0] as NodeId;
+        const parent = doc.nodes[parentId];
+        if (
+          !parent ||
+          parent.kind !== "folder" ||
+          parentId === doc.rootId ||
+          isExtraRootSubtree(doc, parentId)
+        ) {
+          set({ status: nextStatus("Select rows in the same folder to reorder.") });
+          return false;
+        }
+        const selectedSet = new Set(payload);
+        const ordered = parent.children.filter((id) => selectedSet.has(id));
+        if (ordered.length === 0) return false;
+        const baseChildren = parent.children.filter((id) => !selectedSet.has(id));
+        let insertIndex: number;
+        if (direction < 0) {
+          const firstIndex = parent.children.indexOf(ordered[0]);
+          if (firstIndex <= 0) {
+            set({ status: nextStatus("Already at the top of the folder.") });
+            return false;
+          }
+          const previous = parent.children[firstIndex - 1];
+          const previousBaseIndex = baseChildren.indexOf(previous);
+          if (previousBaseIndex < 0) return false;
+          insertIndex = previousBaseIndex;
+        } else {
+          const lastIndex = parent.children.indexOf(ordered[ordered.length - 1]);
+          if (lastIndex >= parent.children.length - 1) {
+            set({ status: nextStatus("Already at the bottom of the folder.") });
+            return false;
+          }
+          const next = parent.children[lastIndex + 1];
+          const nextBaseIndex = baseChildren.indexOf(next);
+          if (nextBaseIndex < 0) return false;
+          insertIndex = nextBaseIndex + 1;
+        }
+        const env = createOperationEnv({
+          now: () => Date.now() * 1000,
+          nextId: doc.nextId,
+        });
+        const result = moveNodes(doc, ordered, parentId, insertIndex, env);
+        if (!result.ok) {
+          set({ status: nextStatus(`Reorder failed: ${result.error ?? "rejected"}`, "error") });
+          return false;
+        }
+        if (!result.changed) {
+          set({
+            status: nextStatus(
+              direction < 0
+                ? "Already at the top of the folder."
+                : "Already at the bottom of the folder.",
+            ),
+          });
+          return false;
+        }
+        const nextDoc = result.state;
+        const beforeFocus = snapshotViewFocus(state.view);
+        const nextView: ViewState = {
+          activePane: state.view.activePane,
+          panes: {
+            left: reconcilePaneState(nextDoc, state.view.panes.left, state.view.panes.left.expanded),
+            right: reconcilePaneState(nextDoc, state.view.panes.right, state.view.panes.right.expanded),
+          },
+        };
+        const afterFocus = snapshotViewFocus(nextView);
+        const history = state.history
+          ? commitHistory(state.history, nextDoc, {
+              label: direction < 0 ? "Reorder up" : "Reorder down",
+              viewBefore: beforeFocus,
+              viewAfter: afterFocus,
+            })
+          : null;
+        const count = ordered.length;
+        set({
+          history,
+          view: nextView,
+          status: nextStatus(
+            `Moved ${count} item${count === 1 ? "" : "s"} ${direction < 0 ? "up" : "down"}`,
+          ),
+        });
+        return true;
       },
 
       undo() {

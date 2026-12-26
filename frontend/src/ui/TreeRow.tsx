@@ -2,6 +2,9 @@ import { memo, type PointerEvent as ReactPointerEvent } from "react";
 import type { DocNode } from "../model/types";
 import type { PaneId } from "../model/store";
 import { getDisplayName } from "../schema/places/adapter";
+import { isLockedForMutation } from "../model/guards";
+import type { DropZone } from "../model/dnd";
+import { useTreeDndApi } from "../dnd/TreeDndContext";
 import { useAppStoreApi } from "./AppStoreContext";
 import {
   BookmarkIcon,
@@ -20,6 +23,8 @@ export interface TreeRowProps {
   selected: boolean;
   cursor: boolean;
   cut: boolean;
+  dragging: boolean;
+  dropZone: DropZone | null;
   isMac: boolean;
 }
 
@@ -38,9 +43,12 @@ export const TreeRow = memo(function TreeRow({
   selected,
   cursor,
   cut,
+  dragging,
+  dropZone,
   isMac,
 }: TreeRowProps) {
   const store = useAppStoreApi();
+  const dndApi = useTreeDndApi();
   const hasChildren = node.children.length > 0;
   const displayName = getDisplayName(node);
   const titleText =
@@ -54,11 +62,50 @@ export const TreeRow = memo(function TreeRow({
     if (event.button !== 0) return;
     const tree = event.currentTarget.closest<HTMLElement>('[role="tree"]');
     tree?.focus({ preventScroll: true });
+    const state = store.getState();
+    const doc = state.history?.present ?? null;
+    const pane = state.view.panes[paneId];
+    const beforeSelection = [...pane.selection];
+    const wasSelected = beforeSelection.includes(node.id);
     const primary = isMac ? event.metaKey : event.ctrlKey;
-    store.getState().selectRow(paneId, node.id, {
-      range: event.shiftKey,
-      toggle: primary && !event.shiftKey,
-    });
+    const range = event.shiftKey;
+    const toggle = primary && !range;
+    const locked = !doc || !doc.nodes[node.id] || isLockedForMutation(doc, node.id);
+
+    // Keep a multi-selection intact while pressing one of its rows so a
+    // multi-item drag can start; a plain click collapses on pointerup.
+    const deferCollapse =
+      !locked && !range && !toggle && wasSelected && beforeSelection.length > 1;
+    // Ctrl/Cmd-click on a selected row toggles it off on click-up, so
+    // Ctrl/Cmd-drag from a selected row can start a copy drag (D12).
+    const deferToggle = !locked && toggle && wasSelected;
+    if (deferCollapse || deferToggle) {
+      store.getState().activatePane(paneId);
+    } else {
+      store.getState().selectRow(paneId, node.id, { range, toggle });
+    }
+
+    const afterSelection = store.getState().view.panes[paneId].selection;
+    const hasPointerId =
+      typeof event.pointerId === "number" && Number.isFinite(event.pointerId);
+    if (!locked && afterSelection.includes(node.id) && hasPointerId) {
+      dndApi.beginPress({
+        pointerId: event.pointerId,
+        paneId,
+        rowId: node.id,
+        wasSelected: true,
+        beforeSelection: [...afterSelection],
+        deferCollapseOnPointerUp: deferCollapse,
+        deferToggleOnPointerUp: deferToggle,
+        clientX: event.clientX ?? 0,
+        clientY: event.clientY ?? 0,
+        ctrlKey: event.ctrlKey,
+        metaKey: event.metaKey,
+        altKey: event.altKey,
+        shiftKey: event.shiftKey,
+        sourceTitle: titleText,
+      });
+    }
   };
 
   const handleChevronPointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
@@ -77,6 +124,8 @@ export const TreeRow = memo(function TreeRow({
   if (cut) classes.push("cut");
   if (node.kind === "separator") classes.push("tree-row-separator");
   if (node.kind === "opaque") classes.push("tree-row-opaque");
+  if (dragging) classes.push("drag-source");
+  if (dropZone) classes.push(`drop-${dropZone}`);
 
   return (
     <div
@@ -93,6 +142,8 @@ export const TreeRow = memo(function TreeRow({
       data-selected={selected ? "true" : undefined}
       data-cursor={cursor ? "true" : undefined}
       data-expanded={hasChildren ? String(expanded) : undefined}
+      data-dragging={dragging ? "true" : undefined}
+      data-drop-zone={dropZone ?? undefined}
       data-testid={`tree-row-${paneId}-${node.id}`}
       style={{ paddingLeft: `${4 + depth * 16}px` }}
       onPointerDown={handlePointerDown}

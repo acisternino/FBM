@@ -438,3 +438,250 @@ describe("remediation invariants", () => {
     expect(store.getState().status?.text).toMatch(/finalization|warning/i);
   });
 });
+
+describe("Milestone 4 drag-and-drop store actions", () => {
+  async function openRichStore() {
+    const provider = createFakeFileProvider({
+      sampleContent: JSON.stringify(createRichPlacesDoc()),
+    });
+    const store = createAppStore(provider);
+    await store.getState().openFile();
+    return store;
+  }
+
+  it("moves a row within a pane with history/selection and supports undo/redo", async () => {
+    const store = await openRichStore();
+    store.getState().toggleExpanded("left", "menu________");
+    store.getState().selectRow("left", "dddddddddddd");
+    const before = store.getState().history!;
+    const result = store.getState().dropNodes(
+      "move",
+      ["dddddddddddd"],
+      "left",
+      "left",
+      { zone: "before", targetId: "aaaaaaaaaaaa" },
+    );
+    expect(result).toMatchObject({ ok: true, changed: true });
+    const state = store.getState();
+    expect(state.history!.past).toHaveLength(before.past.length + 1);
+    expect(state.history!.past[state.history!.past.length - 1]?.label).toBe("Move");
+    expect(state.history!.present.nodes["menu________"].children).toEqual([
+      "dddddddddddd",
+      "aaaaaaaaaaaa",
+      "ssssssssssss",
+      "bbbbbbbbbbbb",
+      "ffffffffffff",
+    ]);
+    expect(state.history!.present.dirty).toBe(true);
+    expect(state.view.panes.left.selection).toEqual(["dddddddddddd"]);
+    expect(state.status?.text).toBe("Moved 1 item");
+    expect(state.history!.present.nodes["dddddddddddd"].raw.lastModified).toBeGreaterThan(
+      1000,
+    );
+
+    store.getState().undo();
+    expect(store.getState().history!.present.nodes["menu________"].children).toEqual([
+      "aaaaaaaaaaaa",
+      "ssssssssssss",
+      "bbbbbbbbbbbb",
+      "ffffffffffff",
+      "dddddddddddd",
+    ]);
+    expect(store.getState().view.panes.left.selection).toEqual(["dddddddddddd"]);
+    expect(store.getState().status?.text).toBe("Undo: Move");
+
+    store.getState().redo();
+    expect(store.getState().history!.present.nodes["menu________"].children[0]).toBe(
+      "dddddddddddd",
+    );
+    expect(store.getState().view.panes.left.selection).toEqual(["dddddddddddd"]);
+  });
+
+  it("copies into a destination folder on another pane and selects the copy there", async () => {
+    const store = await openRichStore();
+    const nodeCount = Object.keys(store.getState().history!.present.nodes).length;
+    const result = store.getState().dropNodes(
+      "copy",
+      ["bbbbbbbbbbbb"],
+      "left",
+      "right",
+      { zone: "into", targetId: "toolbar_____" },
+    );
+    expect(result).toMatchObject({ ok: true, changed: true });
+    const state = store.getState();
+    const doc = state.history!.present;
+    expect(Object.keys(doc.nodes)).toHaveLength(nodeCount + 1);
+    expect(doc.nodes["toolbar_____"].children).toHaveLength(2);
+    const copiedId = state.view.panes.right.selection[0];
+    expect(copiedId).toBeDefined();
+    expect(copiedId).not.toBe("bbbbbbbbbbbb");
+    expect(doc.nodes[copiedId].parentId).toBe("toolbar_____");
+    expect(state.view.activePane).toBe("right");
+    expect(state.view.panes.right.expanded.has("toolbar_____")).toBe(true);
+    expect(state.view.panes.right.cursorId).toBe(copiedId);
+    expect(state.history!.past[state.history!.past.length - 1]?.label).toBe("Copy");
+    expect(state.status?.text).toBe("Copied 1 item");
+    // Source remains intact.
+    expect(doc.nodes["menu________"].children).toContain("bbbbbbbbbbbb");
+
+    store.getState().undo();
+    expect(store.getState().history!.present.nodes["toolbar_____"].children).toEqual([
+      "eeeeeeeeeeee",
+    ]);
+    expect(store.getState().view.panes.right.selection).not.toContain(copiedId);
+  });
+
+  it("moves across panes, activates the destination and reconciles the source selection", async () => {
+    const store = await openRichStore();
+    store.getState().toggleExpanded("left", "menu________");
+    store.getState().selectRow("left", "bbbbbbbbbbbb");
+    const result = store.getState().dropNodes(
+      "move",
+      ["bbbbbbbbbbbb"],
+      "left",
+      "right",
+      { zone: "into", targetId: "mobile______" },
+    );
+    expect(result).toMatchObject({ ok: true, changed: true });
+    const state = store.getState();
+    expect(state.history!.present.nodes["menu________"].children).not.toContain(
+      "bbbbbbbbbbbb",
+    );
+    expect(state.history!.present.nodes["mobile______"].children).toEqual([
+      "222222222222",
+      "bbbbbbbbbbbb",
+    ]);
+    expect(state.view.activePane).toBe("right");
+    expect(state.view.panes.right.selection).toEqual(["bbbbbbbbbbbb"]);
+    expect(state.view.panes.left.selection).toEqual([]);
+    expect(state.status?.text).toBe("Moved 1 item");
+
+    store.getState().undo();
+    expect(store.getState().history!.present.nodes["menu________"].children).toContain(
+      "bbbbbbbbbbbb",
+    );
+    expect(store.getState().history!.present.nodes["mobile______"].children).toEqual([
+      "222222222222",
+    ]);
+    expect(store.getState().view.activePane).toBe("left");
+    expect(store.getState().view.panes.left.selection).toEqual(["bbbbbbbbbbbb"]);
+  });
+
+  it("treats in-place drops as no-ops and rejects D14 moves while allowing the copy", async () => {
+    const store = await openRichStore();
+    const historyBefore = store.getState().history;
+    const docBefore = historyBefore!.present;
+    const noOp = store.getState().dropNodes(
+      "move",
+      ["ssssssssssss"],
+      "left",
+      "left",
+      { zone: "after", targetId: "aaaaaaaaaaaa" },
+    );
+    expect(noOp).toMatchObject({ ok: true, changed: false, noOp: true });
+    expect(store.getState().history).toBe(historyBefore);
+    expect(store.getState().history!.present).toBe(docBefore);
+    expect(store.getState().status?.text).toBe("No change");
+
+    const blocked = store.getState().dropNodes(
+      "move",
+      ["111111111111"],
+      "left",
+      "right",
+      { zone: "into", targetId: "toolbar_____" },
+    );
+    expect(blocked.ok).toBe(false);
+    expect(blocked.error).toMatch(/Other Bookmarks/);
+    expect(store.getState().history).toBe(historyBefore);
+    expect(store.getState().status?.kind).toBe("error");
+    expect(store.getState().status?.text).toContain("Drop rejected");
+
+    const copied = store.getState().dropNodes(
+      "copy",
+      ["111111111111"],
+      "left",
+      "right",
+      { zone: "into", targetId: "toolbar_____" },
+    );
+    expect(copied).toMatchObject({ ok: true, changed: true });
+    expect(store.getState().history!.present.nodes["unfiled_____"].children).toEqual([
+      "111111111111",
+    ]);
+    expect(store.getState().history!.present.nodes["toolbar_____"].children).toHaveLength(
+      2,
+    );
+  });
+
+  it("prepares drag payloads from pruned selection and built-in exclusions", async () => {
+    const store = await openRichStore();
+    store.getState().toggleExpanded("left", "menu________");
+    store.getState().toggleExpanded("left", "ffffffffffff");
+    store.getState().selectRow("left", "cccccccccccc");
+    store.getState().selectRow("left", "ffffffffffff", { toggle: true });
+    const selection = store.getState().view.panes.left.selection;
+    expect(selection).toEqual(["ffffffffffff", "cccccccccccc"]);
+    const pruned = store
+      .getState()
+      .prepareDragSelection("left", "ffffffffffff", true, selection);
+    expect(pruned).toEqual(["ffffffffffff"]);
+    expect(store.getState().view.panes.left.selection).toEqual([
+      "ffffffffffff",
+      "cccccccccccc",
+    ]);
+
+    store.getState().selectRow("left", "menu________");
+    store.getState().selectRow("left", "aaaaaaaaaaaa", { toggle: true });
+    const mixed = store.getState().view.panes.left.selection;
+    expect(mixed).toEqual(["menu________", "aaaaaaaaaaaa"]);
+    expect(
+      store.getState().prepareDragSelection("left", "aaaaaaaaaaaa", true, mixed),
+    ).toEqual(["aaaaaaaaaaaa"]);
+
+    const single = store
+      .getState()
+      .prepareDragSelection("left", "bbbbbbbbbbbb", false, ["aaaaaaaaaaaa"]);
+    expect(single).toEqual(["bbbbbbbbbbbb"]);
+    expect(store.getState().view.panes.left.selection).toEqual(["bbbbbbbbbbbb"]);
+    expect(store.getState().view.panes.left.cursorId).toBe("bbbbbbbbbbbb");
+  });
+
+  it("reorders with Alt+Arrow semantics and restores order through undo", async () => {
+    const store = await openRichStore();
+    store.getState().toggleExpanded("left", "menu________");
+    store.getState().selectRow("left", "dddddddddddd");
+    expect(store.getState().reorderSelection(-1)).toBe(true);
+    expect(store.getState().history!.present.nodes["menu________"].children).toEqual([
+      "aaaaaaaaaaaa",
+      "ssssssssssss",
+      "bbbbbbbbbbbb",
+      "dddddddddddd",
+      "ffffffffffff",
+    ]);
+    expect(store.getState().status?.text).toBe("Moved 1 item up");
+    expect(store.getState().history!.past[store.getState().history!.past.length - 1]?.label).toBe("Reorder up");
+    store.getState().undo();
+    expect(store.getState().history!.present.nodes["menu________"].children).toEqual([
+      "aaaaaaaaaaaa",
+      "ssssssssssss",
+      "bbbbbbbbbbbb",
+      "ffffffffffff",
+      "dddddddddddd",
+    ]);
+
+    store.getState().selectRow("left", "aaaaaaaaaaaa");
+    expect(store.getState().reorderSelection(-1)).toBe(false);
+    expect(store.getState().status?.text).toBe("Already at the top of the folder.");
+    expect(store.getState().history!.past).toHaveLength(0);
+
+    store.getState().selectRow("left", "dddddddddddd");
+    expect(store.getState().reorderSelection(1)).toBe(false);
+    expect(store.getState().status?.text).toBe("Already at the bottom of the folder.");
+
+    store.getState().toggleExpanded("left", "toolbar_____");
+    store.getState().selectRow("left", "aaaaaaaaaaaa");
+    store.getState().selectRow("left", "eeeeeeeeeeee", { toggle: true });
+    expect(store.getState().reorderSelection(-1)).toBe(false);
+    expect(store.getState().status?.kind).toBe("info");
+    expect(store.getState().status?.text).toBe("Select rows in the same folder to reorder.");
+  });
+});

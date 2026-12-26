@@ -44,7 +44,8 @@ function expandLeft(user: ReturnType<typeof userEvent.setup>, rowId: string) {
 
 function selectRow(pane: "left" | "right", rowId: string, init: Record<string, unknown> = {}) {
   const row = screen.getByTestId(`tree-row-${pane}-${rowId}`);
-  fireEvent.pointerDown(row, { button: 0, ...init });
+  fireEvent.pointerDown(row, { button: 0, pointerId: 1, ...init });
+  fireEvent.pointerUp(row, { button: 0, pointerId: 1, ...init });
   return row;
 }
 
