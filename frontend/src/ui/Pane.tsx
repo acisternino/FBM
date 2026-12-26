@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { PaneId } from "../model/store";
+import { rowHeightForFontSize } from "../model/preferences";
 import { getCutNodeIds } from "../model/clipboard";
 import { getVisibleRowEntries } from "../model/selection";
 import { isMacPlatform } from "../keys/platform";
@@ -16,6 +17,7 @@ export function Pane({ paneId }: { paneId: PaneId }) {
   const focusTreeRequest = useAppStore((s) => s.focusTreeRequest);
   const clipboard = useAppStore((s) => s.clipboard);
   const contextMenu = useAppStore((s) => s.contextMenu);
+  const fontSize = useAppStore((s) => s.preferences.appearance.fontSize);
   const dnd = useTreeDndView();
   const isMac = useMemo(() => isMacPlatform(), []);
 
@@ -41,25 +43,27 @@ export function Pane({ paneId }: { paneId: PaneId }) {
 
   // Fixed-row-height virtualized window (enabled after the Milestone 3
   // 20k-node benchmark showed the non-virtualized 2-pane DOM was too heavy).
-  const ROW_HEIGHT = 24;
+  // Row height follows the UI font-size preference and must match CSS
+  // --row-height (both derive from rowHeightForFontSize).
+  const rowHeight = rowHeightForFontSize(fontSize);
   const OVERSCAN = 10;
   const [viewport, setViewport] = useState({ scrollTop: 0, height: 600 });
   const virtualization = isVirtualizationEnabled();
   const startIndex = virtualization
     ? Math.min(
         rows.length,
-        Math.max(0, Math.floor(viewport.scrollTop / ROW_HEIGHT) - OVERSCAN),
+        Math.max(0, Math.floor(viewport.scrollTop / rowHeight) - OVERSCAN),
       )
     : 0;
   const endIndex = virtualization
     ? Math.min(
         rows.length,
-        Math.ceil((viewport.scrollTop + viewport.height) / ROW_HEIGHT) + OVERSCAN,
+        Math.ceil((viewport.scrollTop + viewport.height) / rowHeight) + OVERSCAN,
       )
     : rows.length;
   const renderedRows = rows.slice(startIndex, endIndex);
-  const topSpacerHeight = startIndex * ROW_HEIGHT;
-  const bottomSpacerHeight = (rows.length - endIndex) * ROW_HEIGHT;
+  const topSpacerHeight = startIndex * rowHeight;
+  const bottomSpacerHeight = (rows.length - endIndex) * rowHeight;
   const renderedCursorId = renderedRows.some((row) => row.id === paneState.cursorId)
     ? paneState.cursorId
     : null;
@@ -76,8 +80,8 @@ export function Pane({ paneId }: { paneId: PaneId }) {
     if (!container || !paneState.cursorId) return;
     const cursorIndex = rows.findIndex((row) => row.id === paneState.cursorId);
     if (cursorIndex < 0) return;
-    const top = cursorIndex * ROW_HEIGHT;
-    const bottom = top + ROW_HEIGHT;
+    const top = cursorIndex * rowHeight;
+    const bottom = top + rowHeight;
     const height = viewport.height || container.clientHeight || 600;
     let nextScroll = container.scrollTop;
     if (top < nextScroll) nextScroll = top;
@@ -86,7 +90,7 @@ export function Pane({ paneId }: { paneId: PaneId }) {
       container.scrollTop = nextScroll;
       setViewport((prev) => ({ ...prev, scrollTop: nextScroll }));
     }
-  }, [paneState.cursorId, rows, viewport.height]);
+  }, [paneState.cursorId, rows, viewport.height, rowHeight]);
 
   useEffect(() => {
     const container = scrollRef.current;

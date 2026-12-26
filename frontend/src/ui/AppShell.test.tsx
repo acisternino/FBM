@@ -852,6 +852,9 @@ describe("Milestone 3 application shell", () => {
     expect(css).toContain("--accent:");
     expect(css).toContain("@media (prefers-color-scheme: dark)");
     expect(css).toContain("--row-height:");
+    expect(css).toContain("--font-size-ui: 14px;");
+    expect(css).toContain("font-size: var(--font-size-ui);");
+    expect(css).not.toMatch(/font-size: 13px/);
     expect(css).not.toMatch(/https?:\/\//);
     expect(MINIMAL_PLACES_BACKUP_JSON).toContain("root________");
   });
@@ -954,11 +957,16 @@ describe("Preferences dialog", () => {
     await user.click(screen.getByTestId("toolbar-open"));
     await waitFor(() => expect(screen.getByTestId("status-message")).toHaveTextContent("Opened"));
 
+    expect(document.documentElement.style.getPropertyValue("--font-size-ui")).toBe("14px");
+    expect(document.documentElement.style.getPropertyValue("--row-height")).toBe("26px");
+
     await user.keyboard("{Control>},{/Control}");
     const dialog = screen.getByTestId("preferences-dialog");
     const select = screen.getByTestId("preferences-font-size") as HTMLSelectElement;
     await user.selectOptions(select, "18");
     expect(select).toHaveValue("18");
+    expect(document.documentElement.style.getPropertyValue("--font-size-ui")).toBe("18px");
+    expect(document.documentElement.style.getPropertyValue("--row-height")).toBe("33px");
     await waitFor(() => {
       expect(JSON.parse(provider.debug.readPreferences()!).appearance.fontSize).toBe(18);
     });

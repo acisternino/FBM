@@ -1765,6 +1765,33 @@ describe("preferences store state", () => {
     expect(JSON.parse(provider.debug.readPreferences()!).appearance.fontSize).toBe(16);
   });
 
+  it("applies font size and row height CSS variables on load and change", async () => {
+    const provider = createFakeFileProvider();
+    provider.debug.seedPreferences(
+      JSON.stringify({
+        version: 1,
+        appearance: { fontSize: 13, theme: "system" },
+        save: { format: "indented" },
+      }),
+    );
+    const store = createAppStore(provider);
+    expect(document.documentElement.style.getPropertyValue("--font-size-ui")).toBe("14px");
+    expect(document.documentElement.style.getPropertyValue("--row-height")).toBe("26px");
+
+    await store.getState().loadPreferences();
+    expect(store.getState().preferences.appearance.fontSize).toBe(13);
+    expect(document.documentElement.style.getPropertyValue("--font-size-ui")).toBe("13px");
+    expect(document.documentElement.style.getPropertyValue("--row-height")).toBe("24px");
+
+    await store.getState().setFontSize(18);
+    expect(document.documentElement.style.getPropertyValue("--font-size-ui")).toBe("18px");
+    expect(document.documentElement.style.getPropertyValue("--row-height")).toBe("33px");
+
+    await store.getState().setFontSize(12);
+    expect(document.documentElement.style.getPropertyValue("--font-size-ui")).toBe("12px");
+    expect(document.documentElement.style.getPropertyValue("--row-height")).toBe("22px");
+  });
+
   it("serializes overlapping preference writes in order", async () => {
     const provider = createFakeFileProvider();
     const store = createAppStore(provider);

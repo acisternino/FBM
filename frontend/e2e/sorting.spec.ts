@@ -144,7 +144,8 @@ test("folder context menu sorts separator-delimited sections with undo/redo and 
   await page.getByTestId(`tree-row-right-${UNFILED}`).click({ button: "right" });
   await expect(page.getByTestId("context-menu")).toBeVisible();
   await expect(page.getByTestId("context-menu-sort")).toBeDisabled();
-  await page.mouse.click(10, 300);
+  // Click an empty area below the rows (not a chevron/row control) to close.
+  await page.mouse.click(200, 700);
   await expect(page.getByTestId("context-menu")).toHaveCount(0);
 
   // Leaf rows suppress the native menu and open no in-app context menu.

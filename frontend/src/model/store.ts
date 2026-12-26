@@ -85,6 +85,7 @@ import {
   type Preferences,
   type SaveFormat,
 } from "./preferences";
+import { applyPreferencesToDocument } from "../ui/preferencesApply";
 
 export type PaneId = "left" | "right";
 
@@ -367,6 +368,7 @@ function reconcileViewWithDoc(doc: DocumentState, view: ViewState): ViewState {
 }
 
 export function createAppStore(provider: FileProvider) {
+  applyPreferencesToDocument(DEFAULT_PREFERENCES);
   let statusCounter = 0;
   let openRequestSeq = 0;
   const nextStatus = (text: string, kind: StatusMessage["kind"] = "info"): StatusMessage => {
@@ -1067,6 +1069,7 @@ export function createAppStore(provider: FileProvider) {
         try {
           const raw = await provider.loadPreferences();
           const { preferences, warning } = parsePreferences(raw);
+          applyPreferencesToDocument(preferences);
           set({
             preferences,
             preferencesLoaded: true,
@@ -1080,6 +1083,7 @@ export function createAppStore(provider: FileProvider) {
               : {}),
           });
         } catch {
+          applyPreferencesToDocument(fallback);
           set({
             preferences: fallback,
             preferencesLoaded: true,
@@ -1107,6 +1111,7 @@ export function createAppStore(provider: FileProvider) {
           ...state.preferences,
           appearance: { ...state.preferences.appearance, fontSize },
         };
+        applyPreferencesToDocument(preferences);
         set({ preferences });
         return persistPreferences(preferences);
       },
