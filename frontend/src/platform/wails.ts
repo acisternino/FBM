@@ -5,6 +5,9 @@ export function createWailsFileProvider(): FileProvider {
   return {
     openFile: () => DocumentService.Open(),
     openStartup: () => DocumentService.OpenStartup(),
+    openPath: (path) => DocumentService.OpenPath(path),
+    chooseSavePath: (defaultName) => DocumentService.ChooseSavePath(defaultName),
+    saveDocument: (request) => DocumentService.SaveDocument(request),
     saveCopy: (content) => DocumentService.SaveCopy(content),
     saveCopyToPath: (path, content) => DocumentService.SaveCopyToPath(path, content),
   };

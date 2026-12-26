@@ -2,16 +2,34 @@ import {
   MINIMAL_PLACES_BACKUP_JSON,
   MINIMAL_PLACES_NODE_COUNT,
 } from "../schema/places/fixtures/minimal";
-import type { FileFingerprint, FileProvider, OpenedFile, SavedFile } from "./fileProvider";
+import type {
+  FileFingerprint,
+  FileProvider,
+  OpenedFile,
+  SavedFile,
+  SaveDocumentResponse,
+  SaveRequest,
+} from "./fileProvider";
 
 export interface FakeSavedEntry {
   path: string;
   content: string;
 }
 
+export interface FakeBackupEntry {
+  path: string;
+  sourcePath: string;
+  content: string;
+}
+
 export interface FakeProviderDebugInfo {
   openedPaths: string[];
   saved: FakeSavedEntry[];
+  backups: FakeBackupEntry[];
+  /** Browser-test hooks to simulate external changes/overwrite targets. */
+  writeExternalContent(path: string, content: string): void;
+  readFile(path: string): string | undefined;
+  setNextSavePath(path: string | null): void;
 }
 
 export interface FakeFileProvider extends FileProvider {
@@ -20,6 +38,11 @@ export interface FakeFileProvider extends FileProvider {
 
 export const FAKE_SAMPLE_PATH = "/virtual/bookmarks-2026-12-26.json";
 export const FAKE_COPY_PATH = "/virtual/bookmarks-copy.json";
+
+interface FakeDiskEntry {
+  content: string;
+  mtime: string;
+}
 
 async function sha256Hex(text: string): Promise<string> {
   const bytes = new TextEncoder().encode(text);
@@ -41,7 +64,15 @@ async function fakeFingerprint(content: string, mtime: string): Promise<FileFing
   };
 }
 
-function makeOpenedFile(path: string, content: string, mtime: string): Promise<OpenedFile> {
+function fingerprintsEqual(a: FileFingerprint, b: FileFingerprint): boolean {
+  return a.size === b.size && a.mtime === b.mtime && a.sha256 === b.sha256;
+}
+
+function makeOpenedFile(
+  path: string,
+  content: string,
+  mtime: string,
+): Promise<OpenedFile> {
   return fakeFingerprint(content, mtime).then((fingerprint) => ({ path, content, fingerprint }));
 }
 
@@ -55,25 +86,134 @@ export function createFakeFileProvider(options?: { sampleContent?: string }): Fa
       ? (window as Window & { __FBM_FAKE_SAMPLE__?: string }).__FBM_FAKE_SAMPLE__
       : undefined;
   const sampleContent = options?.sampleContent ?? injectedSample ?? MINIMAL_PLACES_BACKUP_JSON;
-  const debug: FakeProviderDebugInfo = { openedPaths: [], saved: [] };
+
+  const files = new Map<string, FakeDiskEntry>();
+  files.set(FAKE_SAMPLE_PATH, {
+    content: sampleContent,
+    mtime: "2026-12-26T12:00:00Z",
+  });
+  const backedUp = new Set<string>();
+  let clockTick = 0;
+  const baseClock = Date.parse("2026-12-26T12:00:00Z");
+  const nextMtime = () => {
+    clockTick += 1;
+    return new Date(baseClock + clockTick * 1000).toISOString();
+  };
+  let backupCounter = 0;
+  let nextSavePath: string | null = FAKE_COPY_PATH;
+
+  const debug: FakeProviderDebugInfo = {
+    openedPaths: [],
+    saved: [],
+    backups: [],
+    writeExternalContent(path, content) {
+      files.set(path, { content, mtime: nextMtime() });
+    },
+    readFile(path) {
+      return files.get(path)?.content;
+    },
+    setNextSavePath(path) {
+      nextSavePath = path;
+    },
+  };
 
   const provider: FakeFileProvider = {
     debug,
     async openFile() {
       debug.openedPaths.push(FAKE_SAMPLE_PATH);
-      return makeOpenedFile(FAKE_SAMPLE_PATH, sampleContent, "2026-12-26T12:00:00Z");
+      const entry = files.get(FAKE_SAMPLE_PATH) ?? {
+        content: sampleContent,
+        mtime: "2026-12-26T12:00:00Z",
+      };
+      return makeOpenedFile(FAKE_SAMPLE_PATH, entry.content, entry.mtime);
     },
     async openStartup() {
       return null;
+    },
+    async openPath(path) {
+      const entry = files.get(path);
+      if (!entry) throw new Error(`open ${path}: file does not exist`);
+      debug.openedPaths.push(path);
+      return makeOpenedFile(path, entry.content, entry.mtime);
+    },
+    async chooseSavePath() {
+      return nextSavePath ?? FAKE_COPY_PATH;
+    },
+    async saveDocument(request: SaveRequest): Promise<SaveDocumentResponse> {
+      const existing = files.get(request.path);
+      if (existing) {
+        const current = await fakeFingerprint(existing.content, existing.mtime);
+        if (request.expectedFingerprint) {
+          if (
+            !fingerprintsEqual(current, request.expectedFingerprint) &&
+            !request.overwriteConfirmed
+          ) {
+            return {
+              conflict: {
+                kind: "external-change",
+                path: request.path,
+                message: "The file changed on disk since it was opened or last saved.",
+                currentFingerprint: current,
+              },
+            };
+          }
+        } else if (!request.overwriteConfirmed) {
+          return {
+            conflict: {
+              kind: "target-exists",
+              path: request.path,
+              message: "The target file already exists.",
+              currentFingerprint: current,
+            },
+          };
+        }
+        if (!backedUp.has(request.path)) {
+          backupCounter += 1;
+          const stamp = new Date(baseClock + backupCounter * 1000)
+            .toISOString()
+            .replace(/[-:]/g, "")
+            .replace(/\.\d{3}Z$/, "Z");
+          debug.backups.push({
+            path: `${request.path}.backup-${stamp}`,
+            sourcePath: request.path,
+            content: existing.content,
+          });
+          backedUp.add(request.path);
+        }
+      } else {
+        if (request.expectedFingerprint && !request.overwriteConfirmed) {
+          return {
+            conflict: {
+              kind: "external-change",
+              path: request.path,
+              message: "The file no longer exists on disk.",
+              currentFingerprint: null,
+            },
+          };
+        }
+        backedUp.delete(request.path);
+      }
+
+      const mtime = nextMtime();
+      files.set(request.path, { content: request.content, mtime });
+      const saved: SavedFile = {
+        path: request.path,
+        fingerprint: await fakeFingerprint(request.content, mtime),
+      };
+      debug.saved.push({ path: request.path, content: request.content });
+      if (request.isSaveAs) backedUp.delete(request.path);
+      return { saved };
     },
     async saveCopy(content) {
       return provider.saveCopyToPath(FAKE_COPY_PATH, content);
     },
     async saveCopyToPath(path, content) {
+      const mtime = nextMtime();
+      files.set(path, { content, mtime });
       debug.saved.push({ path, content });
       const saved: SavedFile = {
         path,
-        fingerprint: await fakeFingerprint(content, "2026-12-26T12:05:00Z"),
+        fingerprint: await fakeFingerprint(content, mtime),
       };
       return saved;
     },

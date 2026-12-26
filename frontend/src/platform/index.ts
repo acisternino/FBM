@@ -38,6 +38,11 @@ function createLazyWailsFileProvider(): FileProvider {
   return {
     openFile: () => lazyWailsProvider().then((p) => p.openFile()),
     openStartup: () => lazyWailsProvider().then((p) => p.openStartup()),
+    openPath: (path) => lazyWailsProvider().then((p) => p.openPath(path)),
+    chooseSavePath: (defaultName) =>
+      lazyWailsProvider().then((p) => p.chooseSavePath(defaultName)),
+    saveDocument: (request) =>
+      lazyWailsProvider().then((p) => p.saveDocument(request)),
     saveCopy: (content) => lazyWailsProvider().then((p) => p.saveCopy(content)),
     saveCopyToPath: (path, content) =>
       lazyWailsProvider().then((p) => p.saveCopyToPath(path, content)),
@@ -110,6 +115,28 @@ export function getDefaultFileProvider(): FileProvider {
 export function setDefaultFileProviderForTests(provider: FileProvider | null): void {
   defaultProvider = provider;
   wailsProviderPromise = null;
+}
+
+/**
+ * Subscribes to native window-close requests emitted by the Go close hook.
+ * The frontend decides whether to save/discard/cancel before quitting.
+ */
+export function onCloseRequested(callback: () => void): () => void {
+  if (typeof window === "undefined" || (!isWailsRuntime() && !hasWailsBridge())) {
+    return () => {};
+  }
+  let disposed = false;
+  let off: (() => void) | null = null;
+  void import("@wailsio/runtime")
+    .then(({ Events }) => {
+      if (disposed) return;
+      off = Events.On("fbm:close-requested", () => callback());
+    })
+    .catch(() => {});
+  return () => {
+    disposed = true;
+    off?.();
+  };
 }
 
 export function setWindowTitle(title: string): void {

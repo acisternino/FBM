@@ -9,5 +9,8 @@ export {
 export type {
     FileFingerprint,
     OpenedFile,
+    SaveConflict,
+    SaveDocumentResponse,
+    SaveRequest,
     SavedFile
 } from "./models.js";

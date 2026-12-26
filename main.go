@@ -9,6 +9,7 @@ import (
 	"fbm/internal/docsvc"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
 //go:embed all:frontend/dist
@@ -35,7 +36,7 @@ func main() {
 	// menu so macOS does not add Wails' default native application menu.
 	app.Menu.Set(application.NewMenu())
 
-	app.Window.NewWithOptions(application.WebviewWindowOptions{
+	win := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:            "fbm",
 		Width:            1200,
 		Height:           760,
@@ -43,6 +44,13 @@ func main() {
 		MinHeight:        560,
 		BackgroundColour: application.NewRGB(245, 245, 245),
 		URL:              "/",
+	})
+	// Native window close is intercepted so the frontend can prompt for
+	// unsaved changes. Application.Quit bypasses WindowClosing hooks, so a
+	// confirmed quit still terminates without looping.
+	win.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
+		event.Cancel()
+		app.Event.Emit("fbm:close-requested")
 	})
 
 	if err := app.Run(); err != nil {

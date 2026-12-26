@@ -29,6 +29,7 @@ interface BaseEditableFieldProps {
   field: "title" | "uri" | "tags";
   onCommit: (value: unknown) => EditFieldResult;
   onPendingError?: (error: string | null) => void;
+  onPendingDraft?: (dirty: boolean) => void;
   inputRef?: RefObject<HTMLInputElement>;
 }
 
@@ -64,6 +65,7 @@ export function EditableTextField({
   mono,
   onCommit,
   onPendingError,
+  onPendingDraft,
   inputRef,
 }: BaseEditableFieldProps & {
   value: string;
@@ -96,6 +98,12 @@ export function EditableTextField({
     if (!editable) return;
     onPendingError?.(error);
   }, [editable, error, onPendingError]);
+
+  const draftDirty = editable && draft !== value;
+  useEffect(() => {
+    onPendingDraft?.(draftDirty);
+    return () => onPendingDraft?.(false);
+  }, [draftDirty, onPendingDraft]);
 
   const commit = (): boolean => {
     if (!editable) return false;
@@ -194,6 +202,7 @@ export function TagsField({
   commitWhenUnchanged,
   onCommit,
   onPendingError,
+  onPendingDraft,
   inputRef,
 }: BaseEditableFieldProps & {
   value: string;
@@ -222,6 +231,12 @@ export function TagsField({
   useEffect(() => {
     onPendingError?.(displayError);
   }, [displayError, onPendingError]);
+
+  const draftDirty = !sameTokens(tokens, parseTagCsv(value).tags) || input.length > 0;
+  useEffect(() => {
+    onPendingDraft?.(draftDirty);
+    return () => onPendingDraft?.(false);
+  }, [draftDirty, onPendingDraft]);
 
   const suggestions = useMemo(() => {
     const query = input.trim().toLowerCase();

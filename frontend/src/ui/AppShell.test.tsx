@@ -529,8 +529,10 @@ describe("Milestone 3 application shell", () => {
     await user.clear(title);
     await user.type(title, "Draft");
     expect(title).toHaveValue("Draft");
+    expect(screen.getByTestId("toolbar-save")).toBeEnabled();
     await user.keyboard("{Escape}");
     expect(title).toHaveValue("Zebra");
+    expect(screen.getByTestId("toolbar-save")).toBeDisabled();
     expect(screen.queryByTestId("dirty-marker")).not.toBeInTheDocument();
 
     await user.clear(title);
@@ -554,6 +556,13 @@ describe("Milestone 3 application shell", () => {
     expect(screen.getByTestId("toolbar-save-as")).toBeDisabled();
     await user.keyboard("{Enter}");
     expect(screen.getByTestId("status-message")).not.toHaveTextContent("Updated uri");
+    // Attempting Save while an invalid draft remains focuses the offending field.
+    await user.click(screen.getByTestId("tree-row-left-aaaaaaaaaaaa"));
+    await user.keyboard("{Control>}s{/Control}");
+    expect(screen.getByTestId("status-message")).toHaveTextContent(
+      /Save blocked: fix invalid uri/,
+    );
+    await waitFor(() => expect(uri).toHaveFocus());
     await user.keyboard("{Escape}");
     expect(uri).toHaveValue("https://example.com/zebra");
     expect(screen.queryByTestId("inspector-uri-error")).not.toBeInTheDocument();
@@ -687,6 +696,142 @@ describe("Milestone 3 application shell", () => {
     expect(screen.getByTestId("inspector-uri")).toHaveValue("https://fixed.example/");
     expect(screen.getByTestId("inspector-tags-chip-a")).toHaveTextContent("a");
     expect(screen.getByTestId("inspector-tags-chip-b")).toHaveTextContent("b");
+  });
+
+  it("saves same-path via toolbar, clears dirty state and handles external-change conflicts", async () => {
+    const provider = createFakeFileProvider();
+    const user = userEvent.setup();
+    render(<App provider={provider} />);
+    await user.click(screen.getByTestId("toolbar-open"));
+    await waitFor(() =>
+      expect(screen.getByTestId("status-message")).toHaveTextContent("Opened"),
+    );
+    expandLeft(user, "menu________");
+    selectRow("left", "KqtHyRpn9LM4");
+    const title = screen.getByTestId("inspector-title");
+    await user.clear(title);
+    await user.type(title, "Edited");
+    await user.keyboard("{Enter}");
+    expect(screen.getByTestId("dirty-marker")).toBeInTheDocument();
+    expect(screen.getByTestId("toolbar-save")).toBeEnabled();
+
+    await user.click(screen.getByTestId("toolbar-save"));
+    expect(screen.getByTestId("status-message")).toHaveTextContent(
+      "Saved /virtual/bookmarks-2026-12-26.json",
+    );
+    expect(screen.queryByTestId("dirty-marker")).not.toBeInTheDocument();
+    expect(screen.getByTestId("toolbar-save")).toBeDisabled();
+    expect(provider.debug.saved).toHaveLength(1);
+    expect(provider.debug.backups).toHaveLength(1);
+    expect(provider.debug.backups[0].content).toBe(MINIMAL_PLACES_BACKUP_JSON);
+
+    // External change: cancel keeps dirty state; reload replaces the document.
+    await user.clear(title);
+    await user.type(title, "Again");
+    await user.keyboard("{Enter}");
+    const external = JSON.stringify(createRichPlacesDoc());
+    provider.debug.writeExternalContent("/virtual/bookmarks-2026-12-26.json", external);
+    await user.click(screen.getByTestId("toolbar-save"));
+    expect(screen.getByTestId("save-conflict-dialog")).toHaveAttribute(
+      "data-kind",
+      "external-change",
+    );
+    expect(screen.getByTestId("save-conflict-reload")).toBeInTheDocument();
+    await user.click(screen.getByTestId("save-conflict-cancel"));
+    expect(screen.queryByTestId("save-conflict-dialog")).not.toBeInTheDocument();
+    expect(screen.getByTestId("dirty-marker")).toBeInTheDocument();
+    expect(provider.debug.saved).toHaveLength(1);
+
+    await user.click(screen.getByTestId("toolbar-save"));
+    await user.click(screen.getByTestId("save-conflict-reload"));
+    await waitFor(() =>
+      expect(screen.getByTestId("status-message")).toHaveTextContent(
+        /Opened \/virtual\/bookmarks-2026-12-26\.json/,
+      ),
+    );
+    expect(screen.queryByTestId("save-conflict-dialog")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("dirty-marker")).not.toBeInTheDocument();
+    expect(provider.debug.saved).toHaveLength(1);
+  });
+
+  it("handles Save As overwrite confirmation and dirty prompts for open and quit", async () => {
+    const provider = createFakeFileProvider();
+    const user = userEvent.setup();
+    render(<App provider={provider} />);
+    await user.click(screen.getByTestId("toolbar-open"));
+    await waitFor(() =>
+      expect(screen.getByTestId("status-message")).toHaveTextContent("Opened"),
+    );
+    expandLeft(user, "menu________");
+    selectRow("left", "KqtHyRpn9LM4");
+    const title = screen.getByTestId("inspector-title");
+    await user.clear(title);
+    await user.type(title, "Copy Edit");
+    await user.keyboard("{Enter}");
+
+    const existingPath = "/virtual/existing.json";
+    provider.debug.writeExternalContent(existingPath, '{"existing":true}');
+    provider.debug.setNextSavePath(existingPath);
+    await user.click(screen.getByTestId("toolbar-save-as"));
+    expect(screen.getByTestId("save-conflict-dialog")).toHaveAttribute(
+      "data-kind",
+      "target-exists",
+    );
+    expect(screen.queryByTestId("save-conflict-reload")).not.toBeInTheDocument();
+    await user.click(screen.getByTestId("save-conflict-overwrite"));
+    await waitFor(() =>
+      expect(screen.queryByTestId("save-conflict-dialog")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByTestId("status-message")).toHaveTextContent(
+      `Saved 2-space indented copy to ${existingPath}`,
+    );
+    expect(screen.queryByTestId("dirty-marker")).not.toBeInTheDocument();
+    expect(provider.debug.backups).toHaveLength(1);
+    expect(provider.debug.backups[0]).toMatchObject({
+      sourcePath: existingPath,
+      content: '{"existing":true}',
+    });
+    await waitFor(() => expect(document.title).toBe("fbm — existing.json"));
+
+    // Dirty Open prompt: Cancel stays; Discard reloads the originally opened sample.
+    await user.clear(screen.getByTestId("inspector-title"));
+    await user.type(screen.getByTestId("inspector-title"), "Dirty Open");
+    await user.keyboard("{Enter}");
+    expect(screen.getByTestId("dirty-marker")).toBeInTheDocument();
+    await user.click(screen.getByTestId("toolbar-open"));
+    expect(screen.getByTestId("unsaved-dialog")).toBeInTheDocument();
+    expect(screen.getByTestId("unsaved-message")).toHaveTextContent(
+      /existing\.json.*before opening another file/,
+    );
+    expect(screen.getByTestId("unsaved-save")).toHaveFocus();
+    await user.click(screen.getByTestId("unsaved-cancel"));
+    expect(screen.queryByTestId("unsaved-dialog")).not.toBeInTheDocument();
+    expect(screen.getByTestId("dirty-marker")).toBeInTheDocument();
+
+    await user.click(screen.getByTestId("toolbar-open"));
+    await user.click(screen.getByTestId("unsaved-discard"));
+    await waitFor(() =>
+      expect(screen.getByTestId("status-message")).toHaveTextContent(
+        /Opened \/virtual\/bookmarks-2026-12-26\.json/,
+      ),
+    );
+    expect(screen.queryByTestId("unsaved-dialog")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("dirty-marker")).not.toBeInTheDocument();
+    expect(provider.debug.openedPaths).toHaveLength(2);
+
+    // Dirty Quit prompt via File menu; Discard completes fake quit.
+    expandLeft(user, "menu________");
+    selectRow("left", "KqtHyRpn9LM4");
+    await user.clear(screen.getByTestId("inspector-title"));
+    await user.type(screen.getByTestId("inspector-title"), "Dirty Quit");
+    await user.keyboard("{Enter}");
+    await user.click(screen.getByTestId("menu-trigger-file"));
+    await user.click(screen.getByTestId("menu-item-file.quit"));
+    expect(screen.getByTestId("unsaved-dialog")).toBeInTheDocument();
+    expect(screen.getByTestId("unsaved-message")).toHaveTextContent(/before quitting/);
+    await user.click(screen.getByTestId("unsaved-discard"));
+    expect(screen.queryByTestId("unsaved-dialog")).not.toBeInTheDocument();
+    expect(screen.getByTestId("status-message")).toHaveTextContent("Quit requested");
   });
 
   it("bundles light/dark theme tokens locally", () => {

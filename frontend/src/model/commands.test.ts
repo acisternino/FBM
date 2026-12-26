@@ -89,6 +89,48 @@ describe("clipboard and history command availability", () => {
     expect(store.getState().contextMenu).toBeNull();
   });
 
+  it("gates file.save on dirty/valid/non-pending documents and dispatches saveDocument", async () => {
+    const provider = createFakeFileProvider();
+    const store = createAppStore(provider);
+    await store.getState().openFile();
+    store.getState().toggleExpanded("left", "menu________");
+    store.getState().selectRow("left", "KqtHyRpn9LM4");
+    expect(isCommandEnabled("file.save", store.getState())).toBe(false);
+    expect(isCommandEnabled("file.saveAs", store.getState())).toBe(true);
+
+    store.getState().editNodeField("KqtHyRpn9LM4", "title", "Edited");
+    expect(isCommandEnabled("file.save", store.getState())).toBe(true);
+    store.getState().setPendingEditorError({
+      nodeId: "KqtHyRpn9LM4",
+      field: "title",
+      error: "invalid",
+    });
+    expect(isCommandEnabled("file.save", store.getState())).toBe(false);
+    expect(isCommandEnabled("file.saveAs", store.getState())).toBe(false);
+    store.getState().setPendingEditorError(null);
+
+    let calls = 0;
+    provider.saveDocument = async (request) => {
+      calls += 1;
+      return {
+        saved: {
+          path: request.path,
+          fingerprint: {
+            size: request.content.length,
+            mtime: "2026-12-26T12:30:00Z",
+            sha256: "a".repeat(64),
+          },
+        },
+      };
+    };
+    expect(dispatchCommand("file.save", store)).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(calls).toBe(1);
+    expect(isAppDirty(store.getState())).toBe(false);
+    expect(isCommandEnabled("file.save", store.getState())).toBe(false);
+    expect(isCommandEnabled("file.saveAs", store.getState())).toBe(true);
+  });
+
   it("enables repair undo/redo while structural and save commands stay blocked", async () => {
     const doc = cloneJson(createValidPlacesDoc()) as Record<string, unknown>;
     const menu = findChild(doc, "menu________")!;

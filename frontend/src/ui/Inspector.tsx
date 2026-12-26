@@ -53,6 +53,15 @@ function SingleNodeInspector({
     }
   };
 
+  const pendingDraftHandler = (field: EditableField) => (dirty: boolean) => {
+    const current = store.getState().pendingEditorDraft;
+    if (dirty) {
+      store.getState().setPendingEditorDraft({ nodeId: node.id, field });
+    } else if (current && current.nodeId === node.id && current.field === field) {
+      store.getState().setPendingEditorDraft(null);
+    }
+  };
+
   return (
     <form className="property-form" onSubmit={(event) => event.preventDefault()}>
       <div className="inspector-kind-row">
@@ -74,6 +83,7 @@ function SingleNodeInspector({
         inputRef={titleInputRef}
         onCommit={(value) => store.getState().editNodeField(node.id, "title", value)}
         onPendingError={pendingErrorHandler("title")}
+        onPendingDraft={pendingDraftHandler("title")}
       />
 
       {view.uri && (
@@ -92,6 +102,7 @@ function SingleNodeInspector({
           inputRef={uriInputRef}
           onCommit={(value) => store.getState().editNodeField(node.id, "uri", value)}
           onPendingError={pendingErrorHandler("uri")}
+          onPendingDraft={pendingDraftHandler("uri")}
         />
       )}
 
@@ -109,6 +120,7 @@ function SingleNodeInspector({
             inputRef={tagsInputRef}
             onCommit={(value) => store.getState().editNodeField(node.id, "tags", value)}
             onPendingError={pendingErrorHandler("tags")}
+            onPendingDraft={pendingDraftHandler("tags")}
           />
         ) : (
           <label className="field">
@@ -250,6 +262,10 @@ export function Inspector() {
       const pending = store.getState().pendingEditorError;
       if (pending && pending.nodeId === selectedNodeId) {
         store.getState().setPendingEditorError(null);
+      }
+      const draft = store.getState().pendingEditorDraft;
+      if (draft && draft.nodeId === selectedNodeId) {
+        store.getState().setPendingEditorDraft(null);
       }
     };
   }, [selectedNodeId, store]);

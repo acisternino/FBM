@@ -63,12 +63,17 @@ import {
 import {
   commitHistory,
   createHistory,
+  markHistorySaved,
   redoHistory,
   undoHistory,
   type HistoryState,
   type ViewFocus,
 } from "./history";
-import type { FileProvider, OpenedFile } from "../platform/fileProvider";
+import type {
+  FileProvider,
+  OpenedFile,
+  SavedFile,
+} from "../platform/fileProvider";
 import { isWailsRuntime, quitApplication } from "../platform";
 
 export type PaneId = "left" | "right";
@@ -134,6 +139,22 @@ export interface CursorMoveOptions {
 
 export type CursorMovement = "up" | "down" | "home" | "end" | "pageUp" | "pageDown";
 
+export interface UnsavedPromptState {
+  action: "open" | "quit";
+  fileName: string;
+}
+
+export interface SaveConflictPromptState {
+  kind: "external-change" | "target-exists";
+  intent: "save" | "saveAs";
+  path: string;
+  message: string;
+  pendingContent: string;
+  expectedFingerprint: FileFingerprint | null;
+  isSaveAs: boolean;
+  currentFingerprint?: FileFingerprint | null;
+}
+
 export interface ContextMenuState {
   paneId: PaneId;
   targetId: NodeId;
@@ -156,7 +177,10 @@ export interface AppStoreState {
   clipboard: ClipboardState;
   contextMenu: ContextMenuState | null;
   pendingEditorError: PendingEditorError | null;
+  pendingEditorDraft: { nodeId: NodeId; field: EditableField } | null;
   focusFieldRequest: FocusFieldRequest | null;
+  unsavedPrompt: UnsavedPromptState | null;
+  saveConflict: SaveConflictPromptState | null;
   aboutOpen: boolean;
   inspectorOpen: boolean;
   splitRatio: number;
@@ -170,7 +194,10 @@ export interface AppStoreState {
   loadOpenedFile(file: OpenedFile): void;
   openFile(): Promise<void>;
   openStartup(): Promise<void>;
-  saveAsCopy(): Promise<void>;
+  saveDocument(): Promise<boolean>;
+  saveAsCopy(): Promise<boolean>;
+  resolveUnsavedPrompt(choice: "save" | "discard" | "cancel"): Promise<void>;
+  resolveSaveConflict(choice: "overwrite" | "reload" | "cancel"): Promise<void>;
   openAbout(): void;
   closeAbout(): void;
   setInspectorOpen(open: boolean): void;
@@ -199,6 +226,8 @@ export interface AppStoreState {
   pasteClipboard(): boolean;
   editNodeField(nodeId: NodeId, field: EditableField, value: unknown): EditFieldResult;
   setPendingEditorError(error: PendingEditorError | null): void;
+  setPendingEditorDraft(draft: { nodeId: NodeId; field: EditableField } | null): void;
+  focusPendingEditorError(): void;
   selectRepairOccurrence(occId: OccId | null): void;
   applyRepairOffer(offerId: string): boolean;
   editRawField(occId: OccId, field: EditableField, value: unknown): EditFieldResult;
@@ -352,6 +381,96 @@ export function createAppStore(provider: FileProvider) {
       return true;
     };
 
+    const currentFileName = (state: AppStoreState): string => {
+      const filePath = state.history?.present.filePath ?? state.repair?.filePath ?? null;
+      if (!filePath) return "untitled";
+      return filePath.split(/[\\/]/).pop() || filePath;
+    };
+
+    const hasUnsavedChanges = (state: AppStoreState): boolean => {
+      if (state.repair) return state.repair.past.length > 0;
+      return (
+        isAppDirty(state) ||
+        state.pendingEditorError !== null ||
+        state.pendingEditorDraft !== null
+      );
+    };
+
+    const performQuit = (): void => {
+      if (isWailsRuntime()) {
+        quitApplication();
+      } else {
+        set({ status: nextStatus("Quit requested") });
+      }
+    };
+
+    const performOpenFile = async (): Promise<void> => {
+      const requestId = (openRequestSeq += 1);
+      try {
+        const file = await provider.openFile();
+        if (requestId !== openRequestSeq) return;
+        if (!file) {
+          set({ status: nextStatus("Open cancelled") });
+          return;
+        }
+        applyOpenedFile(file);
+      } catch (error) {
+        if (requestId !== openRequestSeq) return;
+        set({ status: nextStatus(`Open failed: ${errorMessage(error)}`, "error") });
+      }
+    };
+
+    const resumePromptAfterSave = async (): Promise<void> => {
+      const prompt = get().unsavedPrompt;
+      if (!prompt) return;
+      set({ unsavedPrompt: null });
+      if (prompt.action === "open") {
+        await performOpenFile();
+      } else {
+        performQuit();
+      }
+    };
+
+    const applySavedResult = (
+      intent: "save" | "saveAs",
+      saved: SavedFile,
+    ): void => {
+      const state = get();
+      const history = state.history;
+      if (!history) return;
+      const nextHistory = markHistorySaved({
+        ...history,
+        present: {
+          ...history.present,
+          filePath: saved.path,
+          fingerprint: saved.fingerprint,
+          dirty: false,
+        },
+      });
+      const baseMessage =
+        intent === "saveAs"
+          ? `Saved 2-space indented copy to ${saved.path}`
+          : `Saved ${saved.path}`;
+      const message = saved.warning
+        ? `${baseMessage} — warning: ${saved.warning}`
+        : baseMessage;
+      set({
+        history: nextHistory,
+        saveConflict: null,
+        status: nextStatus(message, saved.warning ? "warning" : "info"),
+      });
+    };
+
+    const preparedSaveFailure = (prepared: ReturnType<typeof prepareSave>): string => {
+      const issue = prepared.validation.errors[0];
+      const finding = prepared.prescan?.findings[0];
+      return issue
+        ? `${issue.code}: ${issue.message}`
+        : finding
+          ? finding.message
+          : "normalized candidate is invalid";
+    };
+
     const repairStatusText = (validation: ValidationReport): string => {
       const count = validation.errors.length;
       return `Repair mode — ${count} error${count === 1 ? "" : "s"}`;
@@ -443,7 +562,10 @@ export function createAppStore(provider: FileProvider) {
           clipboard: createClipboard(),
           contextMenu: null,
           pendingEditorError: null,
+          pendingEditorDraft: null,
           focusFieldRequest: null,
+          unsavedPrompt: null,
+          saveConflict: null,
           inspectorOpen: true,
           persistentStatus: null,
           focusTreeRequest: get().focusTreeRequest + 1,
@@ -470,7 +592,10 @@ export function createAppStore(provider: FileProvider) {
           clipboard: createClipboard(),
           contextMenu: null,
           pendingEditorError: null,
+          pendingEditorDraft: null,
           focusFieldRequest: null,
+          unsavedPrompt: null,
+          saveConflict: null,
           inspectorOpen: true,
           persistentStatus: `Repair mode — ${count} error${count === 1 ? "" : "s"}`,
           focusTreeRequest: get().focusTreeRequest + 1,
@@ -530,7 +655,10 @@ export function createAppStore(provider: FileProvider) {
       clipboard: createClipboard(),
       contextMenu: null,
       pendingEditorError: null,
+      pendingEditorDraft: null,
       focusFieldRequest: null,
+      unsavedPrompt: null,
+      saveConflict: null,
       aboutOpen: false,
       inspectorOpen: true,
       splitRatio: 0.5,
@@ -555,19 +683,17 @@ export function createAppStore(provider: FileProvider) {
       },
 
       async openFile() {
-        const requestId = (openRequestSeq += 1);
-        try {
-          const file = await provider.openFile();
-          if (requestId !== openRequestSeq) return;
-          if (!file) {
-            set({ status: nextStatus("Open cancelled") });
-            return;
-          }
-          applyOpenedFile(file);
-        } catch (error) {
-          if (requestId !== openRequestSeq) return;
-          set({ status: nextStatus(`Open failed: ${errorMessage(error)}`, "error") });
+        const state = get();
+        if (hasUnsavedChanges(state)) {
+          set({
+            unsavedPrompt: {
+              action: "open",
+              fileName: currentFileName(state),
+            },
+          });
+          return;
         }
+        await performOpenFile();
       },
 
       async openStartup() {
@@ -582,14 +708,105 @@ export function createAppStore(provider: FileProvider) {
         }
       },
 
+      async saveDocument() {
+        const state = get();
+        const doc = state.history?.present ?? null;
+        if (!doc || state.repair || !state.history) return false;
+        if (state.pendingEditorError) {
+          const pending = state.pendingEditorError;
+          set({
+            status: nextStatus(
+              `Save blocked: fix invalid ${pending.field} (${pending.error})`,
+              "error",
+            ),
+            focusFieldRequest: {
+              nodeId: pending.nodeId,
+              field: pending.field,
+              nonce: (state.focusFieldRequest?.nonce ?? 0) + 1,
+            },
+          });
+          return false;
+        }
+        if (doc.validation.errors.length > 0) {
+          set({
+            status: nextStatus(
+              "Save is not available while validation errors exist.",
+              "error",
+            ),
+          });
+          return false;
+        }
+        if (!isAppDirty(state)) {
+          return false;
+        }
+        if (!doc.filePath) {
+          return get().saveAsCopy();
+        }
+        const prepared = prepareSave(doc);
+        if (!prepared.ok) {
+          set({
+            status: nextStatus(
+              `Save blocked: ${preparedSaveFailure(prepared)}`,
+              "error",
+            ),
+          });
+          return false;
+        }
+        try {
+          const response = await provider.saveDocument({
+            path: doc.filePath,
+            content: prepared.text,
+            expectedFingerprint: doc.fingerprint,
+            overwriteConfirmed: false,
+            isSaveAs: false,
+          });
+          if (!response) {
+            set({
+              status: nextStatus("Save failed: no response from file service.", "error"),
+            });
+            return false;
+          }
+          if (response.conflict) {
+            set({
+              saveConflict: {
+                kind:
+                  response.conflict.kind === "target-exists"
+                    ? "target-exists"
+                    : "external-change",
+                intent: "save",
+                path: doc.filePath,
+                message: response.conflict.message,
+                pendingContent: prepared.text,
+                expectedFingerprint: doc.fingerprint,
+                isSaveAs: false,
+                currentFingerprint: response.conflict.currentFingerprint ?? null,
+              },
+            });
+            return false;
+          }
+          if (!response.saved) {
+            set({
+              status: nextStatus("Save failed: no response from file service.", "error"),
+            });
+            return false;
+          }
+          applySavedResult("save", response.saved);
+          await resumePromptAfterSave();
+          return true;
+        } catch (error) {
+          set({ status: nextStatus(`Save failed: ${errorMessage(error)}`, "error") });
+          return false;
+        }
+      },
+
       async saveAsCopy() {
         const state = get();
-        const doc = state.history?.present;
+        const doc = state.history?.present ?? null;
         if (!doc || state.repair || doc.validation.errors.length > 0) {
           set({
             status: nextStatus("Save As is not available for this document.", "error"),
           });
-          return;
+          return false;
         }
         if (state.pendingEditorError) {
           const pending = state.pendingEditorError;
@@ -604,38 +821,185 @@ export function createAppStore(provider: FileProvider) {
               nonce: (state.focusFieldRequest?.nonce ?? 0) + 1,
             },
           });
+          return false;
+        }
+        const prepared = prepareSave(doc);
+        if (!prepared.ok) {
+          set({
+            status: nextStatus(
+              `Save As blocked: ${preparedSaveFailure(prepared)}`,
+              "error",
+            ),
+          });
+          return false;
+        }
+        try {
+          const defaultName = doc.filePath
+            ? doc.filePath.split(/[\\/]/).pop() || "bookmarks-copy.json"
+            : "bookmarks-copy.json";
+          const chosenPath = await provider.chooseSavePath(defaultName);
+          if (!chosenPath) {
+            set({ status: nextStatus("Save cancelled") });
+            return false;
+          }
+          const sameAsCurrent = doc.filePath !== null && chosenPath === doc.filePath;
+          const expectedFingerprint = sameAsCurrent ? doc.fingerprint : null;
+          const response = await provider.saveDocument({
+            path: chosenPath,
+            content: prepared.text,
+            expectedFingerprint,
+            overwriteConfirmed: false,
+            isSaveAs: true,
+          });
+          if (!response) {
+            set({
+              status: nextStatus(
+                "Save failed: no response from file service.",
+                "error",
+              ),
+            });
+            return false;
+          }
+          if (response.conflict) {
+            set({
+              saveConflict: {
+                kind:
+                  response.conflict.kind === "target-exists"
+                    ? "target-exists"
+                    : "external-change",
+                intent: "saveAs",
+                path: chosenPath,
+                message: response.conflict.message,
+                pendingContent: prepared.text,
+                expectedFingerprint,
+                isSaveAs: true,
+                currentFingerprint: response.conflict.currentFingerprint ?? null,
+              },
+            });
+            return false;
+          }
+          if (!response.saved) {
+            set({
+              status: nextStatus(
+                "Save failed: no response from file service.",
+                "error",
+              ),
+            });
+            return false;
+          }
+          applySavedResult("saveAs", response.saved);
+          await resumePromptAfterSave();
+          return true;
+        } catch (error) {
+          set({ status: nextStatus(`Save failed: ${errorMessage(error)}`, "error") });
+          return false;
+        }
+      },
+
+      async resolveUnsavedPrompt(choice) {
+        const prompt = get().unsavedPrompt;
+        if (!prompt) return;
+        if (choice === "cancel") {
+          set({ unsavedPrompt: null });
+          return;
+        }
+        if (choice === "discard") {
+          set({ unsavedPrompt: null });
+          if (prompt.action === "open") await performOpenFile();
+          else performQuit();
+          return;
+        }
+        const state = get();
+        if (state.repair || state.history?.present.validation.errors.length) {
+          set({
+            status: nextStatus(
+              "Save is not available; discard changes or cancel.",
+              "error",
+            ),
+          });
+          return;
+        }
+        if (state.pendingEditorError) {
+          const pending = state.pendingEditorError;
+          set({
+            status: nextStatus(
+              `Save blocked: fix invalid ${pending.field} (${pending.error})`,
+              "error",
+            ),
+            focusFieldRequest: {
+              nodeId: pending.nodeId,
+              field: pending.field,
+              nonce: (state.focusFieldRequest?.nonce ?? 0) + 1,
+            },
+          });
+          return;
+        }
+        if (!isAppDirty(state)) {
+          set({ unsavedPrompt: null });
+          if (prompt.action === "open") await performOpenFile();
+          else performQuit();
+          return;
+        }
+        await get().saveDocument();
+      },
+
+      async resolveSaveConflict(choice) {
+        const conflict = get().saveConflict;
+        if (!conflict) return;
+        if (choice === "cancel") {
+          set({ saveConflict: null });
+          return;
+        }
+        if (choice === "reload") {
+          if (conflict.kind !== "external-change") {
+            set({ saveConflict: null });
+            return;
+          }
+          try {
+            const opened = await provider.openPath(conflict.path);
+            if (!opened) {
+              set({
+                saveConflict: null,
+                unsavedPrompt: null,
+                status: nextStatus("Reload cancelled", "warning"),
+              });
+              return;
+            }
+            set({ saveConflict: null, unsavedPrompt: null });
+            applyOpenedFile(opened);
+          } catch (error) {
+            set({
+              saveConflict: null,
+              status: nextStatus(`Reload failed: ${errorMessage(error)}`, "error"),
+            });
+          }
           return;
         }
         try {
-          const prepared = prepareSave(doc);
-          if (!prepared.ok) {
-            const issue = prepared.validation.errors[0];
-            const finding = prepared.prescan?.findings[0];
-            const reason = issue
-              ? `${issue.code}: ${issue.message}`
-              : finding
-                ? finding.message
-                : "normalized candidate is invalid";
-            set({ status: nextStatus(`Save As blocked: ${reason}`, "error") });
-            return;
-          }
-          const saved = await provider.saveCopy(prepared.text);
-          if (!saved) {
-            set({ status: nextStatus("Save cancelled") });
-            return;
-          }
-          if (saved.warning) {
+          const response = await provider.saveDocument({
+            path: conflict.path,
+            content: conflict.pendingContent,
+            expectedFingerprint: conflict.expectedFingerprint,
+            overwriteConfirmed: true,
+            isSaveAs: conflict.isSaveAs,
+          });
+          if (!response || !response.saved) {
             set({
+              saveConflict: null,
               status: nextStatus(
-                `Saved 2-space indented copy to ${saved.path} — warning: ${saved.warning}`,
-                "warning",
+                response?.conflict?.message ?? "Save failed: no response from file service.",
+                "error",
               ),
             });
-          } else {
-            set({ status: nextStatus(`Saved 2-space indented copy to ${saved.path}`) });
+            return;
           }
+          applySavedResult(conflict.intent, response.saved);
+          await resumePromptAfterSave();
         } catch (error) {
-          set({ status: nextStatus(`Save failed: ${errorMessage(error)}`, "error") });
+          set({
+            saveConflict: null,
+            status: nextStatus(`Save failed: ${errorMessage(error)}`, "error"),
+          });
         }
       },
 
@@ -1113,6 +1477,12 @@ export function createAppStore(provider: FileProvider) {
           history,
           clipboard: reconcileClipboard(result.state, state.clipboard),
           pendingEditorError: null,
+          pendingEditorDraft:
+            state.pendingEditorDraft &&
+            state.pendingEditorDraft.nodeId === nodeId &&
+            state.pendingEditorDraft.field === field
+              ? null
+              : state.pendingEditorDraft,
           status: nextStatus(
             warning ? `Updated ${field} — warning: ${warning}` : `Updated ${field}`,
             warning ? "warning" : "info",
@@ -1134,6 +1504,36 @@ export function createAppStore(provider: FileProvider) {
           return;
         }
         set({ pendingEditorError: error });
+      },
+
+      setPendingEditorDraft(draft) {
+        const current = get().pendingEditorDraft;
+        if (
+          draft === null
+            ? current === null
+            : current &&
+              current.nodeId === draft.nodeId &&
+              current.field === draft.field
+        ) {
+          return;
+        }
+        set({ pendingEditorDraft: draft });
+      },
+
+      focusPendingEditorError() {
+        const pending = get().pendingEditorError;
+        if (!pending) return;
+        set({
+          status: nextStatus(
+            `Save blocked: fix invalid ${pending.field} (${pending.error})`,
+            "error",
+          ),
+          focusFieldRequest: {
+            nodeId: pending.nodeId,
+            field: pending.field,
+            nonce: (get().focusFieldRequest?.nonce ?? 0) + 1,
+          },
+        });
       },
 
       selectRepairOccurrence(occId) {
@@ -1567,11 +1967,17 @@ export function createAppStore(provider: FileProvider) {
       },
 
       quitApp() {
-        if (isWailsRuntime()) {
-          quitApplication();
-        } else {
-          set({ status: nextStatus("Quit requested") });
+        const state = get();
+        if (hasUnsavedChanges(state)) {
+          set({
+            unsavedPrompt: {
+              action: "quit",
+              fileName: currentFileName(state),
+            },
+          });
+          return;
         }
+        performQuit();
       },
     };
   });

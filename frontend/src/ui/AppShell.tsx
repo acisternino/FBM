@@ -3,10 +3,12 @@ import { dispatchCommand, isCommandEnabled } from "../model/commands";
 import { isAppDirty } from "../model/store";
 import { isMacPlatform } from "../keys/platform";
 import { resolveKeyCommand } from "../keys/keymap";
-import { setWindowTitle } from "../platform";
+import { onCloseRequested, setWindowTitle } from "../platform";
 import { TreeDndProvider } from "../dnd/TreeDndContext";
 import { AboutDialog } from "./AboutDialog";
 import { ContextMenu } from "./ContextMenu";
+import { SaveConflictDialog } from "./SaveConflictDialog";
+import { UnsavedDialog } from "./UnsavedDialog";
 import { useAppStore, useAppStoreApi } from "./AppStoreContext";
 import { MenuBar } from "./MenuBar";
 import { StatusBar } from "./StatusBar";
@@ -16,6 +18,8 @@ import { Workspace } from "./Workspace";
 export function AppShell() {
   const store = useAppStoreApi();
   const aboutOpen = useAppStore((s) => s.aboutOpen);
+  const unsavedPrompt = useAppStore((s) => s.unsavedPrompt);
+  const saveConflict = useAppStore((s) => s.saveConflict);
   const status = useAppStore((s) => s.status);
   const filePath = useAppStore(
     (s) => s.history?.present.filePath ?? s.repair?.filePath ?? null,
@@ -28,6 +32,12 @@ export function AppShell() {
     const title = `fbm${basename ? ` — ${basename}` : ""}${dirty ? " ●" : ""}`;
     setWindowTitle(title);
   }, [filePath, dirty]);
+
+  useEffect(() => {
+    return onCloseRequested(() => {
+      store.getState().quitApp();
+    });
+  }, [store]);
 
   useEffect(() => {
     if (!status) return;
@@ -74,6 +84,15 @@ export function AppShell() {
       const enabled = isCommandEnabled(resolution.command, state);
       if (!enabled) {
         if (
+          (resolution.command === "file.save" ||
+            resolution.command === "file.saveAs") &&
+          state.pendingEditorError
+        ) {
+          event.preventDefault();
+          store.getState().focusPendingEditorError();
+          return;
+        }
+        if (
           resolution.primary ||
           resolution.command.startsWith("file.") ||
           resolution.command === "contextMenu.open"
@@ -101,6 +120,7 @@ export function AppShell() {
       </TreeDndProvider>
       <ContextMenu />
       <StatusBar />
+      {saveConflict ? <SaveConflictDialog /> : unsavedPrompt ? <UnsavedDialog /> : null}
       {aboutOpen && <AboutDialog />}
     </div>
   );

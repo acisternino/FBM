@@ -16,6 +16,15 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 import * as $models from "./models.js";
 
 /**
+ * ChooseSavePath shows the native Save As dialog and returns the chosen path
+ * (or "" on cancel) without writing anything, so the frontend can perform
+ * overwrite confirmation before calling SaveDocument.
+ */
+export function ChooseSavePath(defaultName: string): $CancellablePromise<string> {
+    return $Call.ByID(3565067620, defaultName);
+}
+
+/**
  * Open shows the native open dialog, then reads the chosen file as raw bytes.
  * It returns (nil, nil) when the user cancels.
  */
@@ -38,9 +47,9 @@ export function OpenStartup(): $CancellablePromise<$models.OpenedFile | null> {
 }
 
 /**
- * SaveCopy shows the native Save As dialog and writes content as a copy.
- * The frontend formats the bytes; this method only transports and writes them
- * atomically. It returns (nil, nil) when the user cancels.
+ * SaveCopy shows the native Save As dialog and writes content as a legacy copy
+ * without conflict/backup handling. The UI uses ChooseSavePath + SaveDocument.
+ * It returns (nil, nil) when the user cancels.
  */
 export function SaveCopy(content: string): $CancellablePromise<$models.SavedFile | null> {
     return $Call.ByID(3107114195, content);
@@ -51,4 +60,15 @@ export function SaveCopy(content: string): $CancellablePromise<$models.SavedFile
  */
 export function SaveCopyToPath(path: string, content: string): $CancellablePromise<$models.SavedFile | null> {
     return $Call.ByID(1763432213, path, content);
+}
+
+/**
+ * SaveDocument writes serialized bytes to req.Path with fingerprint checking,
+ * mandatory backup on first overwrite per session/target, and atomic replace.
+ * Conflicts are returned in the response (no write occurs); errors abort
+ * without touching the original. A committed write whose post-rename
+ * finalization failed is returned as Saved with Warning, matching SaveCopyToPath.
+ */
+export function SaveDocument(req: $models.SaveRequest): $CancellablePromise<$models.SaveDocumentResponse | null> {
+    return $Call.ByID(2839516867, req);
 }

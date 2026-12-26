@@ -67,7 +67,7 @@ export function isCommandEnabled(id: CommandId, state: AppStoreState): boolean {
         hasDoc &&
         !hasErrors &&
         !state.pendingEditorError &&
-        isAppDirty(state)
+        (isAppDirty(state) || state.pendingEditorDraft !== null)
       );
     case "file.saveAs":
       return hasDoc && !hasErrors && !state.pendingEditorError;
@@ -155,7 +155,7 @@ export function dispatchCommand(
       void state.openFile();
       return true;
     case "file.save":
-      // Save same-path lifecycle is wired in Milestone 8; disabled while clean.
+      void state.saveDocument();
       return true;
     case "file.saveAs":
       void state.saveAsCopy();

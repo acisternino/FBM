@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { createAppStore, isAppDirty } from "./store";
 import { getVisibleRows } from "./selection";
-import { createFakeFileProvider, FAKE_SAMPLE_PATH } from "../platform/fake";
+import {
+  createFakeFileProvider,
+  FAKE_COPY_PATH,
+  FAKE_SAMPLE_PATH,
+} from "../platform/fake";
 import {
   MINIMAL_PLACES_BACKUP,
   MINIMAL_PLACES_BACKUP_JSON,
@@ -427,10 +431,15 @@ describe("remediation invariants", () => {
 
   it("surfaces a committed-write warning from Save As", async () => {
     const provider = createFakeFileProvider();
-    const original = provider.saveCopy;
-    provider.saveCopy = async (content: string) => {
-      const saved = await original(content);
-      return saved ? { ...saved, warning: "directory fsync failed: injected" } : saved;
+    const original = provider.saveDocument;
+    provider.saveDocument = async (request) => {
+      const response = await original(request);
+      return response?.saved
+        ? {
+            ...response,
+            saved: { ...response.saved, warning: "directory fsync failed: injected" },
+          }
+        : response;
     };
     const store = await openStore(provider);
     await store.getState().saveAsCopy();
@@ -1422,3 +1431,228 @@ import {
   describeRawOccurrenceForInspector,
   getRawOccurrenceFieldValue as getRawOccurrenceFieldValueForTest,
 } from "../schema/places/adapter";
+
+describe("Milestone 8 file lifecycle store actions", () => {
+  async function openEditableStore(provider = createFakeFileProvider()) {
+    const store = createAppStore(provider);
+    await store.getState().openFile();
+    store.getState().toggleExpanded("left", "menu________");
+    store.getState().selectRow("left", "KqtHyRpn9LM4");
+    return { store, provider };
+  }
+
+  it("saves same-path with normalized bytes, backup once, fingerprint update and saved-revision dirty tracking", async () => {
+    const { store, provider } = await openEditableStore();
+    expect(store.getState().editNodeField("KqtHyRpn9LM4", "title", "Edited").ok).toBe(true);
+    expect(isAppDirty(store.getState())).toBe(true);
+
+    expect(await store.getState().saveDocument()).toBe(true);
+    expect(provider.debug.saved).toHaveLength(1);
+    expect(provider.debug.saved[0].path).toBe(FAKE_SAMPLE_PATH);
+    const savedDoc = JSON.parse(provider.debug.saved[0].content) as Record<string, unknown>;
+    expect(
+      ((savedDoc.children as Record<string, unknown>[])[0].children as Record<string, unknown>[])[0]
+        .title,
+    ).toBe("Edited");
+    expect(store.getState().history!.savedRevision).toBe(1);
+    expect(isAppDirty(store.getState())).toBe(false);
+    expect(store.getState().status?.text).toBe(`Saved ${FAKE_SAMPLE_PATH}`);
+    expect(provider.debug.backups).toHaveLength(1);
+    expect(provider.debug.backups[0].sourcePath).toBe(FAKE_SAMPLE_PATH);
+    expect(provider.debug.backups[0].content).toBe(MINIMAL_PLACES_BACKUP_JSON);
+
+    // Clean Save is a no-op (no provider write, no extra backup).
+    expect(store.getState().history).toBeTruthy();
+    expect(await store.getState().saveDocument()).toBe(false);
+    expect(provider.debug.saved).toHaveLength(1);
+    expect(provider.debug.backups).toHaveLength(1);
+
+    // Undo back past saved marks dirty; redo returns clean.
+    store.getState().undo();
+    expect(isAppDirty(store.getState())).toBe(true);
+    store.getState().redo();
+    expect(isAppDirty(store.getState())).toBe(false);
+
+    // New edit after undo advances revision, marks dirty, and saves again without extra backup.
+    store.getState().undo();
+    expect(
+      store.getState().editNodeField("KqtHyRpn9LM4", "title", "Branch").ok,
+    ).toBe(true);
+    expect(isAppDirty(store.getState())).toBe(true);
+    expect(await store.getState().saveDocument()).toBe(true);
+    expect(provider.debug.saved).toHaveLength(2);
+    expect(provider.debug.backups).toHaveLength(1);
+    expect(JSON.parse(provider.debug.saved[1].content).children[0].children[0].title).toBe(
+      "Branch",
+    );
+    expect(isAppDirty(store.getState())).toBe(false);
+  });
+
+  it("handles external-change conflicts on Save via cancel, overwrite and reload", async () => {
+    const { store, provider } = await openEditableStore();
+    store.getState().editNodeField("KqtHyRpn9LM4", "title", "Our Edit");
+    const external = JSON.stringify(createRichPlacesDoc());
+    provider.debug.writeExternalContent(FAKE_SAMPLE_PATH, external);
+
+    expect(await store.getState().saveDocument()).toBe(false);
+    expect(provider.debug.saved).toHaveLength(0);
+    expect(provider.debug.backups).toHaveLength(0);
+    expect(store.getState().saveConflict).toMatchObject({
+      kind: "external-change",
+      intent: "save",
+      path: FAKE_SAMPLE_PATH,
+    });
+    expect(isAppDirty(store.getState())).toBe(true);
+
+    await store.getState().resolveSaveConflict("cancel");
+    expect(store.getState().saveConflict).toBeNull();
+    expect(provider.debug.saved).toHaveLength(0);
+    expect(isAppDirty(store.getState())).toBe(true);
+
+    expect(await store.getState().saveDocument()).toBe(false);
+    await store.getState().resolveSaveConflict("overwrite");
+    expect(store.getState().saveConflict).toBeNull();
+    expect(provider.debug.saved).toHaveLength(1);
+    expect(provider.debug.backups).toHaveLength(1);
+    expect(provider.debug.backups[0].content).toBe(external);
+    expect(isAppDirty(store.getState())).toBe(false);
+    expect(provider.debug.readFile(FAKE_SAMPLE_PATH)).toBe(
+      provider.debug.saved[0].content,
+    );
+
+    // Separately, choosing Reload replaces the document with the on-disk version.
+    const reloadCase = await openEditableStore();
+    reloadCase.store
+      .getState()
+      .editNodeField("KqtHyRpn9LM4", "title", "Will Be Discarded");
+    reloadCase.provider.debug.writeExternalContent(FAKE_SAMPLE_PATH, external);
+    expect(await reloadCase.store.getState().saveDocument()).toBe(false);
+    await reloadCase.store.getState().resolveSaveConflict("reload");
+    const reloaded = reloadCase.store.getState();
+    expect(reloaded.saveConflict).toBeNull();
+    expect(reloaded.unsavedPrompt).toBeNull();
+    expect(isAppDirty(reloaded)).toBe(false);
+    expect(reloaded.status?.text).toContain(`Opened ${FAKE_SAMPLE_PATH}`);
+    expect(reloaded.history!.present.nodes["KqtHyRpn9LM4"]).toBeUndefined(); // rich fixture has no Kqt
+    expect(reloaded.history!.present.nodes["aaaaaaaaaaaa"].raw.title).toBe("Zebra");
+    expect(reloadCase.provider.debug.openedPaths).toHaveLength(2);
+  });
+
+  it("Save As writes clean files, updates path/fingerprint, and confirms overwrite with backup", async () => {
+    const { store, provider } = await openEditableStore();
+    expect(await store.getState().saveAsCopy()).toBe(true);
+    expect(provider.debug.saved).toHaveLength(1);
+    expect(provider.debug.saved[0].path).toBe(FAKE_COPY_PATH);
+    expect(provider.debug.backups).toHaveLength(0);
+    expect(store.getState().history!.present.filePath).toBe(FAKE_COPY_PATH);
+    expect(isAppDirty(store.getState())).toBe(false);
+    expect(store.getState().status?.text).toContain("Saved 2-space indented copy");
+
+    store.getState().editNodeField("KqtHyRpn9LM4", "title", "Copy Edit");
+    expect(isAppDirty(store.getState())).toBe(true);
+    const existingPath = "/virtual/existing.json";
+    provider.debug.writeExternalContent(existingPath, '{"existing":true}');
+    provider.debug.setNextSavePath(existingPath);
+
+    expect(await store.getState().saveAsCopy()).toBe(false);
+    expect(provider.debug.saved).toHaveLength(1);
+    expect(store.getState().saveConflict).toMatchObject({
+      kind: "target-exists",
+      intent: "saveAs",
+      path: existingPath,
+    });
+    await store.getState().resolveSaveConflict("cancel");
+    expect(store.getState().saveConflict).toBeNull();
+    expect(store.getState().history!.present.filePath).toBe(FAKE_COPY_PATH);
+    expect(isAppDirty(store.getState())).toBe(true);
+
+    expect(await store.getState().saveAsCopy()).toBe(false);
+    await store.getState().resolveSaveConflict("overwrite");
+    expect(store.getState().saveConflict).toBeNull();
+    expect(provider.debug.saved).toHaveLength(2);
+    expect(provider.debug.saved[1].path).toBe(existingPath);
+    expect(provider.debug.backups).toHaveLength(1);
+    expect(provider.debug.backups[0]).toMatchObject({
+      sourcePath: existingPath,
+      content: '{"existing":true}',
+    });
+    expect(store.getState().history!.present.filePath).toBe(existingPath);
+    expect(isAppDirty(store.getState())).toBe(false);
+    expect(store.getState().status?.text).toContain(`Saved 2-space indented copy to ${existingPath}`);
+
+    // Canceling the native Save As path chooser writes nothing.
+    provider.chooseSavePath = async () => null;
+    expect(await store.getState().saveAsCopy()).toBe(false);
+    expect(store.getState().status?.text).toBe("Save cancelled");
+    expect(provider.debug.saved).toHaveLength(2);
+  });
+
+  it("keeps dirty state and original file when the save service fails", async () => {
+    const { store, provider } = await openEditableStore();
+    store.getState().editNodeField("KqtHyRpn9LM4", "title", "Kept Dirty");
+    provider.saveDocument = async () => {
+      throw new Error("create mandatory backup before saving: injected failure");
+    };
+    expect(await store.getState().saveDocument()).toBe(false);
+    expect(store.getState().status?.kind).toBe("error");
+    expect(store.getState().status?.text).toMatch(/Save failed:.*backup/i);
+    expect(isAppDirty(store.getState())).toBe(true);
+    expect(provider.debug.saved).toHaveLength(0);
+    expect(store.getState().saveConflict).toBeNull();
+  });
+
+  it("prompts Save/Discard/Cancel before opening another file or quitting", async () => {
+    const { store, provider } = await openEditableStore();
+    store.getState().editNodeField("KqtHyRpn9LM4", "title", "Dirty");
+    expect(provider.debug.openedPaths).toHaveLength(1);
+
+    await store.getState().openFile();
+    expect(store.getState().unsavedPrompt).toEqual({
+      action: "open",
+      fileName: "bookmarks-2026-12-26.json",
+    });
+    expect(provider.debug.openedPaths).toHaveLength(1);
+    await store.getState().resolveUnsavedPrompt("cancel");
+    expect(store.getState().unsavedPrompt).toBeNull();
+    expect(isAppDirty(store.getState())).toBe(true);
+
+    await store.getState().openFile();
+    expect(store.getState().unsavedPrompt?.action).toBe("open");
+    await store.getState().resolveUnsavedPrompt("discard");
+    expect(store.getState().unsavedPrompt).toBeNull();
+    expect(provider.debug.openedPaths).toHaveLength(2);
+    expect(isAppDirty(store.getState())).toBe(false);
+    expect(store.getState().status?.text).toContain(`Opened ${FAKE_SAMPLE_PATH}`);
+
+    // Save branch performs same-path save and then completes the pending action.
+    store.getState().toggleExpanded("left", "menu________");
+    store.getState().selectRow("left", "KqtHyRpn9LM4");
+    store.getState().editNodeField("KqtHyRpn9LM4", "title", "Saved Before Open");
+    await store.getState().openFile();
+    expect(store.getState().unsavedPrompt?.action).toBe("open");
+    await store.getState().resolveUnsavedPrompt("save");
+    expect(provider.debug.saved).toHaveLength(1);
+    expect(JSON.parse(provider.debug.saved[0].content).children[0].children[0].title).toBe(
+      "Saved Before Open",
+    );
+    expect(store.getState().unsavedPrompt).toBeNull();
+    expect(provider.debug.openedPaths).toHaveLength(3);
+    expect(store.getState().status?.text).toContain(`Opened ${FAKE_SAMPLE_PATH}`);
+    expect(isAppDirty(store.getState())).toBe(false);
+
+    // Quit prompts when dirty; Discard completes in fake mode.
+    store.getState().toggleExpanded("left", "menu________");
+    store.getState().selectRow("left", "KqtHyRpn9LM4");
+    store.getState().editNodeField("KqtHyRpn9LM4", "title", "Dirty Quit");
+    store.getState().quitApp();
+    expect(store.getState().unsavedPrompt?.action).toBe("quit");
+    expect(store.getState().status?.text).not.toBe("Quit requested");
+    await store.getState().resolveUnsavedPrompt("cancel");
+    expect(store.getState().unsavedPrompt).toBeNull();
+    store.getState().quitApp();
+    expect(store.getState().unsavedPrompt?.action).toBe("quit");
+    await store.getState().resolveUnsavedPrompt("discard");
+    expect(store.getState().unsavedPrompt).toBeNull();
+    expect(store.getState().status?.text).toBe("Quit requested");
+  });
+});

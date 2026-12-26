@@ -23,6 +23,43 @@ export interface OpenedFile {
 }
 
 /**
+ * SaveConflict tells the frontend that saving requires confirmation/reload
+ * before anything is written or backed up.
+ */
+export interface SaveConflict {
+    /**
+     * "external-change" | "target-exists"
+     */
+    "kind": string;
+    "path": string;
+    "message": string;
+    "currentFingerprint"?: FileFingerprint | null;
+}
+
+/**
+ * SaveDocumentResponse is either a completed save or a conflict requiring
+ * user confirmation. Exactly one field is populated.
+ */
+export interface SaveDocumentResponse {
+    "saved"?: SavedFile | null;
+    "conflict"?: SaveConflict | null;
+}
+
+/**
+ * SaveRequest is the frontend's request to persist serialized document bytes.
+ * ExpectedFingerprint is set for same-path Save (and Save As onto the loaded
+ * path) so Go can detect external changes. OverwriteConfirmed is set only
+ * after the user explicitly confirmed overwriting a changed/existing target.
+ */
+export interface SaveRequest {
+    "path": string;
+    "content": string;
+    "expectedFingerprint"?: FileFingerprint | null;
+    "overwriteConfirmed"?: boolean;
+    "isSaveAs"?: boolean;
+}
+
+/**
  * SavedFile describes a file written by the service. Warning is set when the
  * write was committed but a post-rename durability/finalization step failed.
  */
