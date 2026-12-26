@@ -420,6 +420,102 @@ describe("Milestone 3 application shell", () => {
     expect(splitter).toHaveAttribute("aria-valuenow", "50");
   });
 
+  it("sorts folders from the context menu with target highlight, keyboard access and undo", async () => {
+    const user = userEvent.setup();
+    await openRichApp(user);
+    expandLeft(user, "menu________");
+    selectRow("left", "aaaaaaaaaaaa");
+    const leftPane = screen.getByTestId("pane-left");
+    const order = () =>
+      Array.from(leftPane.querySelectorAll('[data-testid^="tree-row-left-"]')).map((row) =>
+        row.getAttribute("data-row-id"),
+      );
+    const originalOrder = [
+      "menu________",
+      "aaaaaaaaaaaa",
+      "ssssssssssss",
+      "bbbbbbbbbbbb",
+      "ffffffffffff",
+      "dddddddddddd",
+      "toolbar_____",
+      "unfiled_____",
+      "mobile______",
+    ];
+    const sortedOrder = [
+      "menu________",
+      "aaaaaaaaaaaa",
+      "ssssssssssss",
+      "dddddddddddd",
+      "ffffffffffff",
+      "bbbbbbbbbbbb",
+      "toolbar_____",
+      "unfiled_____",
+      "mobile______",
+    ];
+    expect(order()).toEqual(originalOrder);
+
+    const menuRow = screen.getByTestId("tree-row-left-menu________");
+    expect(fireEvent.contextMenu(menuRow, { clientX: 120, clientY: 80 })).toBe(false);
+    expect(screen.getByTestId("context-menu")).toBeInTheDocument();
+    expect(screen.getByTestId("context-menu-sort")).toBeEnabled();
+    await waitFor(() => expect(screen.getByTestId("context-menu-sort")).toHaveFocus());
+    // Right-click highlights the target row without changing selection.
+    expect(menuRow).toHaveAttribute("data-context-target", "true");
+    expect(menuRow).not.toHaveAttribute("data-selected", "true");
+    expect(screen.getByTestId("tree-row-left-aaaaaaaaaaaa")).toHaveAttribute(
+      "data-selected",
+      "true",
+    );
+    expect(screen.getByTestId("status-selection")).toHaveTextContent("Left: 1 selected");
+
+    await user.click(screen.getByTestId("context-menu-sort"));
+    expect(screen.queryByTestId("context-menu")).not.toBeInTheDocument();
+    expect(menuRow).not.toHaveAttribute("data-context-target");
+    expect(screen.getByTestId("status-message")).toHaveTextContent(
+      "Sorted 'Bookmarks Menu' — 4 items in 2 sections",
+    );
+    expect(screen.getByTestId("dirty-marker")).toBeInTheDocument();
+    expect(order()).toEqual(sortedOrder);
+    expect(screen.getByTestId("tree-row-left-aaaaaaaaaaaa")).toHaveAttribute(
+      "data-selected",
+      "true",
+    );
+    expect(screen.getByTestId("tree-row-left-aaaaaaaaaaaa")).toHaveAttribute(
+      "data-cursor",
+      "true",
+    );
+
+    await user.keyboard("{Control>}z{/Control}");
+    expect(screen.getByTestId("status-message")).toHaveTextContent("Undo: Sort");
+    expect(order()).toEqual(originalOrder);
+    expect(screen.getByTestId("tree-row-left-aaaaaaaaaaaa")).toHaveAttribute(
+      "data-selected",
+      "true",
+    );
+    expect(screen.queryByTestId("dirty-marker")).not.toBeInTheDocument();
+
+    // Shift+F10 on the focused folder row opens the menu on the keyboard anchor.
+    selectRow("left", "menu________");
+    await user.keyboard("{Shift>}{F10}{/Shift}");
+    expect(screen.getByTestId("context-menu")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("context-menu-sort")).toHaveFocus());
+    await user.keyboard("{Escape}");
+    expect(screen.queryByTestId("context-menu")).not.toBeInTheDocument();
+    expect(leftPane.querySelector('[role="tree"]')).toHaveFocus();
+
+    // Folder without a sortable section shows the item disabled; outside click closes.
+    const unfiledRow = screen.getByTestId("tree-row-left-unfiled_____");
+    expect(fireEvent.contextMenu(unfiledRow, { clientX: 50, clientY: 60 })).toBe(false);
+    expect(screen.getByTestId("context-menu-sort")).toBeDisabled();
+    fireEvent.pointerDown(screen.getByTestId("workspace"));
+    expect(screen.queryByTestId("context-menu")).not.toBeInTheDocument();
+
+    // Right-click on a leaf suppresses the native menu and opens no in-app menu.
+    const leafRow = screen.getByTestId("tree-row-left-aaaaaaaaaaaa");
+    expect(fireEvent.contextMenu(leafRow, { clientX: 50, clientY: 60 })).toBe(false);
+    expect(screen.queryByTestId("context-menu")).not.toBeInTheDocument();
+  });
+
   it("bundles light/dark theme tokens locally", () => {
     const css = readFileSync(resolve(process.cwd(), "src/ui/tokens.css"), "utf8");
     expect(css).toContain(":root");

@@ -88,7 +88,14 @@ export function isCommandEnabled(id: CommandId, state: AppStoreState): boolean {
       const targets = getCommandTargets(doc, state.view.panes[state.view.activePane]);
       return targets.pasteParentId !== null;
     }
-    case "contextMenu.open":
+    case "contextMenu.open": {
+      if (!hasDoc || !doc) return false;
+      const targets = getCommandTargets(doc, state.view.panes[state.view.activePane]);
+      return (
+        targets.contextTargetId !== null &&
+        doc.nodes[targets.contextTargetId]?.kind === "folder"
+      );
+    }
     case "input.commit":
     case "input.cancel":
       return false;
@@ -164,6 +171,9 @@ export function dispatchCommand(
       return true;
     case "clipboard.paste":
       state.pasteClipboard();
+      return true;
+    case "contextMenu.open":
+      state.openContextMenuForCursor();
       return true;
     case "node.edit":
       state.focusTitleField();

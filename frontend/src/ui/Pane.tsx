@@ -15,6 +15,7 @@ export function Pane({ paneId }: { paneId: PaneId }) {
   const activePane = useAppStore((s) => s.view.activePane);
   const focusTreeRequest = useAppStore((s) => s.focusTreeRequest);
   const clipboard = useAppStore((s) => s.clipboard);
+  const contextMenu = useAppStore((s) => s.contextMenu);
   const dnd = useTreeDndView();
   const isMac = useMemo(() => isMacPlatform(), []);
 
@@ -204,6 +205,9 @@ export function Pane({ paneId }: { paneId: PaneId }) {
                   dragging={dragPayloadSet.has(id)}
                   dropZone={
                     paneDropIndicator?.rowId === id ? paneDropIndicator.zone : null
+                  }
+                  contextTarget={
+                    contextMenu?.paneId === paneId && contextMenu.targetId === id
                   }
                   isMac={isMac}
                 />

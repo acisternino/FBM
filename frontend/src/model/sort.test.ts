@@ -8,6 +8,7 @@ import {
   createValidPlacesDoc,
   findChild,
   makeBookmark,
+  makeFolder,
   makeOpaque,
   makeSeparator,
 } from "../schema/places/fixtures/builders";
@@ -324,5 +325,61 @@ describe("sortFolder operation", () => {
     expect(sorted.ok).toBe(true);
     expect(describeSortMessage(sorted.state, "menu________")).toContain("Bookmarks Menu");
     expect(describeSortMessage(sorted.state, "menu________")).toMatch(/in \d+ section/);
+  });
+});
+
+describe("context-menu sort availability", () => {
+  it("requires a separator-delimited section with at least two members", async () => {
+    const { canSortFolder, hasSortableSection } = await import("./sort");
+    const twoSections = loadDocWithMenuChildren([
+      makeTestBookmark("Solo", 0),
+      makeTestSeparator(1),
+      makeTestBookmark("Z", 2),
+      makeTestBookmark("A", 3),
+    ]);
+    expect(canSortFolder(twoSections, "menu________")).toBe(true);
+    expect(hasSortableSection(twoSections.nodes["menu________"].children, twoSections.nodes)).toBe(
+      true,
+    );
+
+    const singletonSections = loadDocWithMenuChildren([
+      makeTestBookmark("Solo", 0),
+      makeTestSeparator(1),
+      makeTestBookmark("One", 2),
+    ]);
+    expect(canSortFolder(singletonSections, "menu________")).toBe(false);
+
+    const singleSection = loadDocWithMenuChildren([
+      makeTestBookmark("B", 0),
+      makeTestBookmark("A", 1),
+    ]);
+    expect(canSortFolder(singleSection, "menu________")).toBe(true);
+    const leafId = singleSection.nodes["menu________"].children[0];
+    expect(canSortFolder(singleSection, leafId)).toBe(false);
+    expect(canSortFolder(singleSection, "root________")).toBe(false);
+  });
+
+  it("rejects extra root-level folders and allows built-in root contents", async () => {
+    const { canSortFolder } = await import("./sort");
+    const doc = createValidPlacesDoc();
+    const root = doc as Record<string, unknown>;
+    const extra = makeFolder({
+      guid: "tagsfolder12",
+      title: "Tags",
+      index: 4,
+      id: 90,
+      root: "tagsFolder",
+      children: [
+        makeBookmark({ guid: "extrabm11111", title: "Z", index: 0, id: 91 }),
+        makeBookmark({ guid: "extrabm22222", title: "A", index: 1, id: 92 }),
+      ],
+    });
+    (root.children as unknown[]).push(extra);
+    const loaded = loadPlacesBackup(JSON.stringify(doc));
+    expect(loaded.status).toBe("ok");
+    if (loaded.status !== "ok") return;
+    expect(canSortFolder(loaded.document, "tagsfolder12")).toBe(false);
+    expect(sortFolder(loaded.document, "tagsfolder12", envAt(9000)).ok).toBe(false);
+    expect(canSortFolder(loaded.document, "menu________")).toBe(false); // fixture menu has 1 item
   });
 });

@@ -6,6 +6,7 @@ import { resolveKeyCommand } from "../keys/keymap";
 import { setWindowTitle } from "../platform";
 import { TreeDndProvider } from "../dnd/TreeDndContext";
 import { AboutDialog } from "./AboutDialog";
+import { ContextMenu } from "./ContextMenu";
 import { useAppStore, useAppStoreApi } from "./AppStoreContext";
 import { MenuBar } from "./MenuBar";
 import { StatusBar } from "./StatusBar";
@@ -58,6 +59,7 @@ export function AppShell() {
       const treeCommand =
         resolution.command.startsWith("tree.") ||
         resolution.command === "node.edit" ||
+        resolution.command === "contextMenu.open" ||
         resolution.command === "pane.next" ||
         resolution.command === "pane.prev";
       if (treeCommand) {
@@ -71,7 +73,11 @@ export function AppShell() {
 
       const enabled = isCommandEnabled(resolution.command, state);
       if (!enabled) {
-        if (resolution.primary || resolution.command.startsWith("file.")) {
+        if (
+          resolution.primary ||
+          resolution.command.startsWith("file.") ||
+          resolution.command === "contextMenu.open"
+        ) {
           event.preventDefault();
         }
         return;
@@ -93,6 +99,7 @@ export function AppShell() {
       <TreeDndProvider>
         <Workspace />
       </TreeDndProvider>
+      <ContextMenu />
       <StatusBar />
       {aboutOpen && <AboutDialog />}
     </div>

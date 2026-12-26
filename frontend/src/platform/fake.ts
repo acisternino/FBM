@@ -50,7 +50,11 @@ function makeOpenedFile(path: string, content: string, mtime: string): Promise<O
  * payloads on `window.__FBM_FAKE__` so Playwright can assert on exact bytes.
  */
 export function createFakeFileProvider(options?: { sampleContent?: string }): FakeFileProvider {
-  const sampleContent = options?.sampleContent ?? MINIMAL_PLACES_BACKUP_JSON;
+  const injectedSample =
+    typeof window !== "undefined"
+      ? (window as Window & { __FBM_FAKE_SAMPLE__?: string }).__FBM_FAKE_SAMPLE__
+      : undefined;
+  const sampleContent = options?.sampleContent ?? injectedSample ?? MINIMAL_PLACES_BACKUP_JSON;
   const debug: FakeProviderDebugInfo = { openedPaths: [], saved: [] };
 
   const provider: FakeFileProvider = {

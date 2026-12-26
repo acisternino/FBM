@@ -971,3 +971,163 @@ describe("Milestone 5 clipboard and undo/redo store actions", () => {
     expect(isAppDirty(state)).toBe(false);
   });
 });
+
+describe("Milestone 6 context menu and folder sorting store actions", () => {
+  async function openRichSortStore() {
+    const provider = createFakeFileProvider({
+      sampleContent: JSON.stringify(createRichPlacesDoc()),
+    });
+    const store = createAppStore(provider);
+    await store.getState().openFile();
+    return store;
+  }
+
+  it("sorts separator-delimited sections, keeps both pane views on guids and supports undo/redo", async () => {
+    const store = await openRichSortStore();
+    store.getState().toggleExpanded("left", "menu________");
+    store.getState().toggleExpanded("right", "menu________");
+    store.getState().selectRow("left", "bbbbbbbbbbbb");
+    store.getState().selectRow("right", "dddddddddddd");
+    expect(store.getState().view.activePane).toBe("right");
+
+    expect(
+      store.getState().openContextMenu("left", "menu________", { x: 120, y: 80 }),
+    ).toBe(true);
+    expect(store.getState().contextMenu).toEqual({
+      paneId: "left",
+      targetId: "menu________",
+      source: "pointer",
+      position: { x: 120, y: 80 },
+    });
+    // Opening the menu does not change selection/cursor/active pane.
+    expect(store.getState().view.panes.left.selection).toEqual(["bbbbbbbbbbbb"]);
+    expect(store.getState().view.panes.left.cursorId).toBe("bbbbbbbbbbbb");
+    expect(store.getState().view.panes.right.selection).toEqual(["dddddddddddd"]);
+    expect(store.getState().view.panes.right.cursorId).toBe("dddddddddddd");
+    expect(store.getState().view.activePane).toBe("right");
+
+    expect(store.getState().sortFolder("menu________")).toBe(true);
+    let state = store.getState();
+    let doc = state.history!.present;
+    expect(doc.nodes["menu________"].children).toEqual([
+      "aaaaaaaaaaaa",
+      "ssssssssssss",
+      "dddddddddddd",
+      "ffffffffffff",
+      "bbbbbbbbbbbb",
+    ]);
+    expect(state.status?.text).toBe("Sorted 'Bookmarks Menu' — 4 items in 2 sections");
+    expect(state.contextMenu).toBeNull();
+    expect(state.history!.past).toHaveLength(1);
+    expect(state.history!.past[0].label).toBe("Sort");
+    expect(isAppDirty(state)).toBe(true);
+    // Selection/cursor stay attached to the same guids in both panes.
+    expect(state.view.panes.left.selection).toEqual(["bbbbbbbbbbbb"]);
+    expect(state.view.panes.left.cursorId).toBe("bbbbbbbbbbbb");
+    expect(state.view.panes.right.selection).toEqual(["dddddddddddd"]);
+    expect(state.view.panes.right.cursorId).toBe("dddddddddddd");
+    expect(state.view.activePane).toBe("right");
+    expect(state.view.panes.left.expanded.has("menu________")).toBe(true);
+    expect(state.view.panes.right.expanded.has("menu________")).toBe(true);
+    // Only moved children and the folder get timestamp bumps.
+    expect(doc.nodes["bbbbbbbbbbbb"].raw.lastModified).toBeGreaterThan(1000);
+    expect(doc.nodes["dddddddddddd"].raw.lastModified).toBeGreaterThan(1000);
+    expect(doc.nodes["menu________"].raw.lastModified).toBeGreaterThan(1000);
+    expect(doc.nodes["aaaaaaaaaaaa"].raw.lastModified).toBe(1000);
+    expect(doc.nodes["ssssssssssss"].raw.lastModified).toBe(1000);
+    expect(doc.nodes["ffffffffffff"].raw.lastModified).toBe(1000);
+
+    store.getState().undo();
+    state = store.getState();
+    doc = state.history!.present;
+    expect(doc.nodes["menu________"].children).toEqual([
+      "aaaaaaaaaaaa",
+      "ssssssssssss",
+      "bbbbbbbbbbbb",
+      "ffffffffffff",
+      "dddddddddddd",
+    ]);
+    expect(doc.nodes["bbbbbbbbbbbb"].raw.lastModified).toBe(1000);
+    expect(doc.nodes["dddddddddddd"].raw.lastModified).toBe(1000);
+    expect(state.view.panes.left.selection).toEqual(["bbbbbbbbbbbb"]);
+    expect(state.view.panes.right.selection).toEqual(["dddddddddddd"]);
+    expect(state.status?.text).toBe("Undo: Sort");
+    expect(isAppDirty(state)).toBe(false);
+
+    store.getState().redo();
+    state = store.getState();
+    expect(state.history!.present.nodes["menu________"].children[2]).toBe("dddddddddddd");
+    expect(state.view.panes.left.cursorId).toBe("bbbbbbbbbbbb");
+    expect(state.view.panes.right.cursorId).toBe("dddddddddddd");
+    expect(state.status?.text).toBe("Redo: Sort");
+    expect(isAppDirty(state)).toBe(true);
+  });
+
+  it("treats already-sorted/unsortable folders as no-ops and rejects invalid targets", async () => {
+    const store = await openRichSortStore();
+    store.getState().toggleExpanded("left", "menu________");
+    expect(store.getState().sortFolder("menu________")).toBe(true);
+    const sortedHistory = store.getState().history!;
+    const sortedDoc = sortedHistory.present;
+    const beforeTimestamps = Object.fromEntries(
+      Object.values(sortedDoc.nodes).map((node) => [
+        node.id,
+        node.raw.lastModified,
+      ]),
+    );
+
+    expect(store.getState().openContextMenu("left", "menu________", { x: 1, y: 2 })).toBe(true);
+    expect(store.getState().sortFolder("menu________")).toBe(false);
+    let state = store.getState();
+    expect(state.status?.text).toBe("Already sorted");
+    expect(state.contextMenu).toBeNull();
+    expect(state.history).toBe(sortedHistory);
+    for (const node of Object.values(state.history!.present.nodes)) {
+      expect(node.raw.lastModified).toBe(beforeTimestamps[node.id]);
+    }
+
+    // Built-in root with one section member opens but is not sortable.
+    expect(store.getState().openContextMenu("left", "unfiled_____", { x: 1, y: 2 })).toBe(true);
+    expect(store.getState().sortFolder("unfiled_____")).toBe(false);
+    expect(store.getState().status?.text).toBe("Already sorted");
+
+    // Leaf target is rejected with an error status and closes the menu.
+    expect(store.getState().openContextMenu("left", "aaaaaaaaaaaa", { x: 1, y: 2 })).toBe(false);
+    expect(store.getState().contextMenu).toBeNull();
+    expect(store.getState().sortFolder("aaaaaaaaaaaa")).toBe(false);
+    state = store.getState();
+    expect(state.status?.kind).toBe("error");
+    expect(state.status?.text).toMatch(/Sort failed:.*Only folders/i);
+    expect(state.history).toBe(sortedHistory);
+  });
+
+  it("opens context menus for visible folder cursor rows only and resets on file open", async () => {
+    const store = await openRichSortStore();
+    expect(store.getState().openContextMenuForCursor()).toBe(false); // no cursor
+    expect(store.getState().contextMenu).toBeNull();
+
+    // Collapsed menu hides nested folder rows.
+    expect(store.getState().openContextMenu("left", "ffffffffffff", { x: 5, y: 5 })).toBe(false);
+    store.getState().toggleExpanded("left", "menu________");
+    expect(store.getState().openContextMenuForCursor()).toBe(false);
+    store.getState().selectRow("left", "menu________");
+    expect(store.getState().openContextMenuForCursor()).toBe(true);
+    expect(store.getState().contextMenu).toEqual({
+      paneId: "left",
+      targetId: "menu________",
+      source: "keyboard",
+      position: null,
+    });
+    store.getState().selectRow("left", "aaaaaaaaaaaa");
+    expect(store.getState().openContextMenuForCursor()).toBe(false); // leaf
+    expect(store.getState().contextMenu?.targetId).toBe("menu________");
+    store.getState().closeContextMenu();
+    expect(store.getState().contextMenu).toBeNull();
+
+    expect(store.getState().openContextMenu("left", "menu________", { x: 10, y: 10 })).toBe(true);
+    store.getState().loadOpenedFile(
+      openedFile(JSON.stringify(createRichPlacesDoc()), "/virtual/other.json"),
+    );
+    expect(store.getState().contextMenu).toBeNull();
+  });
+});

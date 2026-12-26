@@ -145,6 +145,38 @@ export function describeFolderSections(
   return { items, sections };
 }
 
+/** True when at least one separator-delimited section has >= 2 members. */
+export function hasSortableSection(
+  children: readonly NodeId[],
+  nodes: Readonly<Record<NodeId, DocNode>>,
+): boolean {
+  let members = 0;
+  for (const id of children) {
+    const node = nodes[id];
+    if (node?.kind === "separator") {
+      if (members >= 2) return true;
+      members = 0;
+    } else {
+      members += 1;
+    }
+  }
+  return members >= 2;
+}
+
+/** Context-menu availability: folder (including built-ins) with a sortable section. */
+export function canSortFolder(state: DocumentState, folderId: NodeId): boolean {
+  const folder = state.nodes[folderId];
+  if (
+    !folder ||
+    folder.kind !== "folder" ||
+    folderId === state.rootId ||
+    isExtraRootSubtree(state, folderId)
+  ) {
+    return false;
+  }
+  return hasSortableSection(folder.children, state.nodes);
+}
+
 export function describeSortMessage(
   state: DocumentState,
   folderId: NodeId,

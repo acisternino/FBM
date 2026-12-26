@@ -32,6 +32,11 @@ import {
   toggleSelection,
 } from "./selection";
 import { applyDrop, moveNodes } from "./operations";
+import {
+  createTitleComparator,
+  describeSortMessage,
+  sortFolder as sortFolderOperation,
+} from "./sort";
 import type { DropMode, DropTarget } from "./dnd";
 import { isExtraRootSubtree } from "./guards";
 import {
@@ -80,6 +85,13 @@ export interface CursorMoveOptions {
 
 export type CursorMovement = "up" | "down" | "home" | "end" | "pageUp" | "pageDown";
 
+export interface ContextMenuState {
+  paneId: PaneId;
+  targetId: NodeId;
+  source: "pointer" | "keyboard";
+  position: { x: number; y: number } | null;
+}
+
 export interface DropActionResult {
   ok: boolean;
   changed: boolean;
@@ -93,6 +105,7 @@ export interface AppStoreState {
   repair: RepairState | null;
   view: ViewState;
   clipboard: ClipboardState;
+  contextMenu: ContextMenuState | null;
   aboutOpen: boolean;
   inspectorOpen: boolean;
   splitRatio: number;
@@ -133,6 +146,14 @@ export interface AppStoreState {
   cutSelection(): boolean;
   copySelection(): boolean;
   pasteClipboard(): boolean;
+  openContextMenu(
+    paneId: PaneId,
+    targetId: NodeId,
+    position?: { x: number; y: number } | null,
+  ): boolean;
+  openContextMenuForCursor(): boolean;
+  closeContextMenu(): void;
+  sortFolder(folderId: NodeId): boolean;
   dropNodes(
     mode: DropMode,
     payloadIds: readonly NodeId[],
@@ -252,6 +273,29 @@ export function createAppStore(provider: FileProvider) {
   return createStore<AppStoreState>((set, get) => {
     const presentDoc = (): DocumentState | null => get().history?.present ?? null;
 
+    const showContextMenu = (
+      paneId: PaneId,
+      targetId: NodeId,
+      position: { x: number; y: number } | null,
+    ): boolean => {
+      const state = get();
+      const doc = state.history?.present;
+      if (!doc || state.repair) return false;
+      const node = doc.nodes[targetId];
+      if (!node || node.kind !== "folder") return false;
+      const visible = getVisibleRows(doc, state.view.panes[paneId].expanded);
+      if (!visible.includes(targetId)) return false;
+      set({
+        contextMenu: {
+          paneId,
+          targetId,
+          source: position ? "pointer" : "keyboard",
+          position: position ? { ...position } : null,
+        },
+      });
+      return true;
+    };
+
     const applyOpenedFile = (file: OpenedFile): void => {
       const result = loadPlacesBackup(file.content, {
         filePath: file.path,
@@ -264,6 +308,7 @@ export function createAppStore(provider: FileProvider) {
           repair: null,
           view: createInitialViewState(),
           clipboard: createClipboard(),
+          contextMenu: null,
           inspectorOpen: true,
           persistentStatus: null,
           focusTreeRequest: get().focusTreeRequest + 1,
@@ -283,6 +328,7 @@ export function createAppStore(provider: FileProvider) {
           },
           view: createInitialViewState(),
           clipboard: createClipboard(),
+          contextMenu: null,
           inspectorOpen: true,
           persistentStatus: `Repair mode — ${count} error${count === 1 ? "" : "s"}`,
           focusTreeRequest: get().focusTreeRequest + 1,
@@ -340,6 +386,7 @@ export function createAppStore(provider: FileProvider) {
       repair: null,
       view: createInitialViewState(),
       clipboard: createClipboard(),
+      contextMenu: null,
       aboutOpen: false,
       inspectorOpen: true,
       splitRatio: 0.5,
@@ -849,6 +896,92 @@ export function createAppStore(provider: FileProvider) {
           clipboard: reconcileClipboard(nextDoc, result.clipboard),
           inspectorOpen: insertedIds.length === 1 ? true : state.inspectorOpen,
           status: nextStatus(message),
+        });
+        return true;
+      },
+
+      openContextMenu(paneId, targetId, position = null) {
+        return showContextMenu(paneId, targetId, position ?? null);
+      },
+
+      openContextMenuForCursor() {
+        const state = get();
+        const doc = state.history?.present;
+        if (!doc || state.repair) return false;
+        const paneId = state.view.activePane;
+        const cursorId = state.view.panes[paneId].cursorId;
+        if (!cursorId) return false;
+        return showContextMenu(paneId, cursorId, null);
+      },
+
+      closeContextMenu() {
+        if (!get().contextMenu) return;
+        set({ contextMenu: null });
+      },
+
+      sortFolder(folderId) {
+        const state = get();
+        const doc = presentDoc();
+        if (!doc || state.repair || !state.history) {
+          set({ contextMenu: null });
+          return false;
+        }
+        const env = createOperationEnv({
+          now: () => Date.now() * 1000,
+          nextId: doc.nextId,
+        });
+        const result = sortFolderOperation(
+          doc,
+          folderId,
+          env,
+          createTitleComparator(),
+        );
+        if (!result.ok) {
+          set({
+            contextMenu: null,
+            status: nextStatus(
+              `Sort failed: ${result.error ?? "rejected"}`,
+              "error",
+            ),
+          });
+          return false;
+        }
+        if (!result.changed) {
+          set({
+            contextMenu: null,
+            status: nextStatus("Already sorted"),
+          });
+          return false;
+        }
+        const nextDoc = result.state;
+        const beforeFocus = snapshotViewFocus(state.view);
+        const nextView: ViewState = {
+          activePane: state.view.activePane,
+          panes: {
+            left: reconcilePaneState(
+              nextDoc,
+              state.view.panes.left,
+              state.view.panes.left.expanded,
+            ),
+            right: reconcilePaneState(
+              nextDoc,
+              state.view.panes.right,
+              state.view.panes.right.expanded,
+            ),
+          },
+        };
+        const afterFocus = snapshotViewFocus(nextView);
+        const history = commitHistory(state.history, nextDoc, {
+          label: "Sort",
+          viewBefore: beforeFocus,
+          viewAfter: afterFocus,
+        });
+        set({
+          history,
+          view: nextView,
+          clipboard: reconcileClipboard(nextDoc, state.clipboard),
+          contextMenu: null,
+          status: nextStatus(describeSortMessage(nextDoc, folderId)),
         });
         return true;
       },

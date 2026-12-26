@@ -1,4 +1,8 @@
-import { memo, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  memo,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import type { DocNode } from "../model/types";
 import type { PaneId } from "../model/store";
 import { getDisplayName } from "../schema/places/adapter";
@@ -25,6 +29,7 @@ export interface TreeRowProps {
   cut: boolean;
   dragging: boolean;
   dropZone: DropZone | null;
+  contextTarget: boolean;
   isMac: boolean;
 }
 
@@ -45,6 +50,7 @@ export const TreeRow = memo(function TreeRow({
   cut,
   dragging,
   dropZone,
+  contextTarget,
   isMac,
 }: TreeRowProps) {
   const store = useAppStoreApi();
@@ -108,6 +114,19 @@ export const TreeRow = memo(function TreeRow({
     }
   };
 
+  const handleContextMenu = (event: ReactMouseEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    if (node.kind !== "folder") {
+      if (store.getState().contextMenu) store.getState().closeContextMenu();
+      return;
+    }
+    const tree = event.currentTarget.closest<HTMLElement>('[role="tree"]');
+    tree?.focus({ preventScroll: true });
+    store
+      .getState()
+      .openContextMenu(paneId, node.id, { x: event.clientX, y: event.clientY });
+  };
+
   const handleChevronPointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
     if (event.button !== 0) return;
     event.preventDefault();
@@ -126,6 +145,7 @@ export const TreeRow = memo(function TreeRow({
   if (node.kind === "opaque") classes.push("tree-row-opaque");
   if (dragging) classes.push("drag-source");
   if (dropZone) classes.push(`drop-${dropZone}`);
+  if (contextTarget) classes.push("context-target");
 
   return (
     <div
@@ -144,9 +164,11 @@ export const TreeRow = memo(function TreeRow({
       data-expanded={hasChildren ? String(expanded) : undefined}
       data-dragging={dragging ? "true" : undefined}
       data-drop-zone={dropZone ?? undefined}
+      data-context-target={contextTarget ? "true" : undefined}
       data-testid={`tree-row-${paneId}-${node.id}`}
       style={{ paddingLeft: `${4 + depth * 16}px` }}
       onPointerDown={handlePointerDown}
+      onContextMenu={handleContextMenu}
       onDoubleClick={() => {
         if (node.children.length > 0) {
           store.getState().toggleExpanded(paneId, node.id);
