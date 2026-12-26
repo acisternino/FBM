@@ -137,19 +137,29 @@ deduplicated, sorted, max 100 characters each; spaces inside tags are allowed).
 
 Prerequisites: Go 1.26+, Node.js + npm, the Wails v3 CLI (`wails3`) on `PATH`,
 and platform WebView/build dependencies (see `wails3 doctor` and the Wails
-documentation: <https://wails.io>). On Linux: GTK4 + WebKitGTK 6.0.
+documentation: <https://wails.io>). On Linux: GTK4 + WebKitGTK 6.0. The
+Makefile shortcuts additionally require `make`.
 
 ```sh
 wails3 doctor             # check host dependencies
-wails3 task build         # production build -> bin/FBM (embeds frontend/dist)
-wails3 task dev           # Wails dev mode (Vite dev server + app)
-wails3 task test          # Go tests + Vitest unit/component tests
-wails3 task typecheck
-wails3 task test:e2e      # Playwright browser tests (uses system Chromium if present)
+make help                 # list the Makefile targets
+make build                # production build -> bin/FBM (embeds frontend/dist)
+make dev                  # Wails dev mode (Vite dev server + app)
+make test                 # Go tests + Vitest unit/component tests
+make typecheck
+make test-e2e             # Playwright Chromium tests (system Chromium if present)
+make test-firefox         # real Firefox restore acceptance (disposable profiles)
+make package              # host platform packaging (Linux includes AppImage)
+make appimage             # Linux only; create just the AppImage (may download tools)
+make dmg                  # macOS only; create the .app and styled DMG
+make check                # typecheck + test + test-e2e
 wails3 task bench:m3      # 20k-node two-pane benchmark in headless Chromium
-wails3 task test:firefox  # real Firefox restore acceptance (disposable profiles)
-wails3 task package       # host platform packaging (Linux includes AppImage)
 ```
+
+The top-level `Makefile` is a thin wrapper around `Taskfile.yml`; direct
+`wails3 task ...` commands remain available. `make appimage` may download
+AppImage packaging tools on first use. `make dmg` requires macOS; signing and
+notarization remain separate steps (see [docs/m9-acceptance.md](docs/m9-acceptance.md)).
 
 Playwright uses `/usr/bin/chromium-browser` when present (or
 `PLAYWRIGHT_CHROMIUM_EXECUTABLE`), so no browser download is required.

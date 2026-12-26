@@ -29,7 +29,8 @@ The example document used for manual inspection and test fixtures is `/home/andr
 - Wails v3 requires Go 1.26+, Node/npm for the frontend, and on Linux GTK4 + WebKitGTK 6.0 (Ubuntu 24.04+/Debian 13+). Run `wails3 doctor` when in doubt.
 - Project-local frontend dependencies are installed in `frontend/` (`npm install`); Playwright uses system `/usr/bin/chromium-browser` when present (override with `PLAYWRIGHT_CHROMIUM_EXECUTABLE`). Playwright WebKit binaries are not installed; ask before downloading browser binaries.
 - Real Firefox restore acceptance uses the installed `firefox` on `PATH` (override with `FIREFOX_BIN`; see `docs/m9-acceptance.md`).
-- Local verification commands: `wails3 task build`, `wails3 task test`, `wails3 task test:e2e`, `wails3 task test:firefox`, `wails3 task typecheck`.
+- Local verification commands: `make build`, `make test`, `make test-e2e`, `make test-firefox`, `make typecheck`. The top-level `Makefile` is a thin wrapper around `Taskfile.yml`; direct equivalents remain `wails3 task build`, `wails3 task test`, `wails3 task test:e2e`, `wails3 task test:firefox`, and `wails3 task typecheck`. `make check` runs typecheck, Go/Vitest tests and Chromium Playwright tests; Firefox acceptance remains explicit.
+- Packaging shortcuts: `make appimage` (Linux only; may download AppImage tooling) and `make dmg` (macOS only; signing/notarization remain separate). Both delegate to the existing Wails packaging tasks.
 
 ## Architecture guardrails
 
