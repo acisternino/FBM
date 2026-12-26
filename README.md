@@ -28,6 +28,16 @@ interface.
 
 Target platforms: Windows, macOS and Linux (no mobile).
 
+## Screenshots
+
+**Light theme**
+
+![FBM dual-pane bookmark tree with the light Slate & Indigo theme](docs/images/fbm-light.png)
+
+**Dark theme**
+
+![FBM dual-pane bookmark tree with the dark Slate & Indigo theme](docs/images/fbm-dark.png)
+
 ## Preferences
 
 Open **File → Preferences…** or press `Ctrl/Cmd+,`. Changes apply immediately
