@@ -76,6 +76,14 @@ tasks:
     cmds:
       - npm run typecheck
 
+  bench:m3:
+    summary: Runs the Milestone 3 20k-node two-pane benchmark in headless Chromium
+    dir: frontend
+    deps:
+      - task: common:install:frontend:deps
+    cmds:
+      - npm run bench:m3
+
   install:msix:tools:
     summary: Installs tools required for Windows MSIX packaging
     cmds:

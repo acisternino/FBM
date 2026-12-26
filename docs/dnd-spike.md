@@ -55,8 +55,9 @@ needs no extra runtime dependency, and matched the pure `resolveDrop` design
 without adapter glue. `@dnd-kit/*` was removed from `frontend/package.json`.
 
 The production layer in Milestone 4 will keep the same pointer-event approach
-and use the pure `resolveDrop(...)` in `model/dnd.ts` (not the spike's
-`spikeModel.ts`, which is Milestone 1-only scaffolding).
+and use the pure `resolveDrop(...)` in `model/dnd.ts`. The temporary Milestone 1
+spike panel and its `spikeModel.ts` scaffolding were removed when the real shell
+landed in Milestone 3; this document records the spike results and decision.
 
 ## Limitations / follow-ups
 

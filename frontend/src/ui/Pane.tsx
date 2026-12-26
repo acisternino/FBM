@@ -1,0 +1,203 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { PaneId } from "../model/store";
+import { getCutNodeIds } from "../model/clipboard";
+import { getVisibleRowEntries } from "../model/selection";
+import { isMacPlatform } from "../keys/platform";
+import { useAppStore, useAppStoreApi } from "./AppStoreContext";
+import { TreeRow } from "./TreeRow";
+
+export function Pane({ paneId }: { paneId: PaneId }) {
+  const store = useAppStoreApi();
+  const doc = useAppStore((s) => s.history?.present ?? null);
+  const paneState = useAppStore((s) => s.view.panes[paneId]);
+  const activePane = useAppStore((s) => s.view.activePane);
+  const focusTreeRequest = useAppStore((s) => s.focusTreeRequest);
+  const clipboard = useAppStore((s) => s.clipboard);
+  const isMac = useMemo(() => isMacPlatform(), []);
+
+  const isActive = activePane === paneId;
+  const treeRef = useRef<HTMLDivElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const lastFocusRequest = useRef(0);
+  const scrollRaf = useRef<number | null>(null);
+
+  const rows = useMemo(
+    () => (doc ? getVisibleRowEntries(doc, paneState.expanded) : []),
+    [doc, paneState.expanded],
+  );
+
+  const cutSet = useMemo(() => new Set(getCutNodeIds(clipboard)), [clipboard]);
+  const selectionSet = useMemo(() => new Set(paneState.selection), [paneState.selection]);
+
+  // Fixed-row-height virtualized window (enabled after the Milestone 3
+  // 20k-node benchmark showed the non-virtualized 2-pane DOM was too heavy).
+  const ROW_HEIGHT = 24;
+  const OVERSCAN = 10;
+  const [viewport, setViewport] = useState({ scrollTop: 0, height: 600 });
+  const startIndex = Math.min(
+    rows.length,
+    Math.max(0, Math.floor(viewport.scrollTop / ROW_HEIGHT) - OVERSCAN),
+  );
+  const endIndex = Math.min(
+    rows.length,
+    Math.ceil((viewport.scrollTop + viewport.height) / ROW_HEIGHT) + OVERSCAN,
+  );
+  const renderedRows = rows.slice(startIndex, endIndex);
+  const topSpacerHeight = startIndex * ROW_HEIGHT;
+  const bottomSpacerHeight = (rows.length - endIndex) * ROW_HEIGHT;
+
+  useEffect(() => {
+    if (!doc) return;
+    if (focusTreeRequest === lastFocusRequest.current) return;
+    lastFocusRequest.current = focusTreeRequest;
+    if (isActive) treeRef.current?.focus({ preventScroll: true });
+  }, [focusTreeRequest, isActive, doc]);
+
+  useEffect(() => {
+    const container = scrollRef.current;
+    if (!container || !paneState.cursorId) return;
+    const cursorIndex = rows.findIndex((row) => row.id === paneState.cursorId);
+    if (cursorIndex < 0) return;
+    const top = cursorIndex * ROW_HEIGHT;
+    const bottom = top + ROW_HEIGHT;
+    const height = viewport.height || container.clientHeight || 600;
+    let nextScroll = container.scrollTop;
+    if (top < nextScroll) nextScroll = top;
+    else if (bottom > nextScroll + height) nextScroll = bottom - height;
+    if (nextScroll !== container.scrollTop) {
+      container.scrollTop = nextScroll;
+      setViewport((prev) => ({ ...prev, scrollTop: nextScroll }));
+    }
+  }, [paneState.cursorId, rows, viewport.height]);
+
+  useEffect(() => {
+    const container = scrollRef.current;
+    if (container) {
+      container.scrollTop = paneState.scrollTop;
+      setViewport((prev) => ({ ...prev, scrollTop: paneState.scrollTop }));
+    }
+    // Restore pane's recorded scroll position when the document changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc?.filePath, doc?.rootId]);
+
+  useEffect(() => {
+    const container = scrollRef.current;
+    if (!container) return;
+    const updateHeight = () => {
+      const measured = container.clientHeight > 0 ? container.clientHeight : 600;
+      setViewport((prev) =>
+        prev.height === measured ? prev : { ...prev, height: measured },
+      );
+      setViewport((prev) =>
+        prev.scrollTop === container.scrollTop
+          ? prev
+          : { ...prev, scrollTop: container.scrollTop },
+      );
+    };
+    updateHeight();
+    if (typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver(updateHeight);
+      observer.observe(container);
+      return () => observer.disconnect();
+    }
+    window.addEventListener("resize", updateHeight);
+    return () => window.removeEventListener("resize", updateHeight);
+  }, [doc]);
+
+  useEffect(() => {
+    return () => {
+      if (scrollRaf.current !== null) {
+        if (typeof window.cancelAnimationFrame === "function") {
+          window.cancelAnimationFrame(scrollRaf.current);
+        } else {
+          window.clearTimeout(scrollRaf.current);
+        }
+      }
+    };
+  }, []);
+
+  const handleScroll = () => {
+    const container = scrollRef.current;
+    if (!container) return;
+    const nextScrollTop = container.scrollTop;
+    const nextHeight = container.clientHeight > 0 ? container.clientHeight : 600;
+    setViewport((prev) =>
+      prev.scrollTop === nextScrollTop && prev.height === nextHeight
+        ? prev
+        : { scrollTop: nextScrollTop, height: nextHeight },
+    );
+    if (scrollRaf.current !== null) return;
+    const run = () => {
+      scrollRaf.current = null;
+      const value = scrollRef.current?.scrollTop ?? 0;
+      store.getState().setPaneScrollTop(paneId, value);
+    };
+    scrollRaf.current =
+      typeof window.requestAnimationFrame === "function"
+        ? window.requestAnimationFrame(run)
+        : window.setTimeout(run, 0);
+  };
+
+  return (
+    <section
+      className={`pane pane-${paneId} ${isActive ? "active" : ""}`}
+      data-testid={`pane-${paneId}`}
+      data-active={isActive ? "true" : undefined}
+      aria-label={`${paneId === "left" ? "Left" : "Right"} pane`}
+    >
+      {!doc ? (
+        <div className="pane-empty" data-testid={`pane-empty-${paneId}`}>
+          Open a Firefox bookmarks backup (.json) to get started.
+        </div>
+      ) : (
+        <div
+          className="tree-scroll"
+          data-testid={`pane-scroll-${paneId}`}
+          ref={scrollRef}
+          onScroll={handleScroll}
+        >
+          <div
+            className="tree"
+            role="tree"
+            aria-label={`${paneId === "left" ? "Left" : "Right"} tree`}
+            aria-multiselectable="true"
+            aria-activedescendant={
+              paneState.cursorId ? `tree-row-${paneId}-${paneState.cursorId}` : undefined
+            }
+            data-pane-tree={paneId}
+            tabIndex={0}
+            ref={treeRef}
+          >
+            {topSpacerHeight > 0 && (
+              <div className="tree-spacer" style={{ height: `${topSpacerHeight}px` }} aria-hidden="true" />
+            )}
+            {renderedRows.map(({ id, depth }) => {
+              const node = doc.nodes[id];
+              if (!node) return null;
+              return (
+                <TreeRow
+                  key={id}
+                  paneId={paneId}
+                  node={node}
+                  depth={depth}
+                  expanded={paneState.expanded.has(id)}
+                  selected={selectionSet.has(id)}
+                  cursor={paneState.cursorId === id}
+                  cut={cutSet.has(id)}
+                  isMac={isMac}
+                />
+              );
+            })}
+            {bottomSpacerHeight > 0 && (
+              <div
+                className="tree-spacer"
+                style={{ height: `${bottomSpacerHeight}px` }}
+                aria-hidden="true"
+              />
+            )}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

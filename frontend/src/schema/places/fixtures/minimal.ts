@@ -82,7 +82,7 @@ export const MINIMAL_PLACES_BACKUP = {
       root: "unfiledBookmarksFolder",
       children: [
         {
-          guid: "unfiledBmk1",
+          guid: "unfiledBmk12",
           title: "Unsorted bookmark",
           uri: "https://example.com/?a=1&b=2",
           index: 0,

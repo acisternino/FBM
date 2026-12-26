@@ -1,0 +1,643 @@
+/**
+ * Interactive application store (Zustand + Immer) for the shell, per-pane
+ * view state, selection/cursor rules, document loading and command actions.
+ */
+import { createStore } from "zustand/vanilla";
+import { enableMapSet, produce } from "immer";
+
+enableMapSet();
+import type {
+  DocumentState,
+  FileFingerprint,
+  NodeId,
+  PaneState,
+  ViewState,
+  ValidationReport,
+} from "./types";
+import type { RawDocument } from "../schema/places/raw";
+import { loadPlacesBackup, serializeDocument } from "../schema/places/adapter";
+import {
+  getCommandTargets,
+  getVisibleRows,
+  reconcileCollapse,
+  selectRange,
+  toggleSelection,
+} from "./selection";
+import { createClipboard, type ClipboardState } from "./clipboard";
+import {
+  createHistory,
+  redoHistory,
+  undoHistory,
+  type HistoryState,
+  type ViewFocus,
+} from "./history";
+import type { FileProvider, OpenedFile } from "../platform/fileProvider";
+import { isWailsRuntime, quitApplication } from "../platform";
+
+export type PaneId = "left" | "right";
+
+export interface StatusMessage {
+  id: number;
+  text: string;
+  kind: "info" | "error";
+}
+
+export interface RepairState {
+  raw: RawDocument;
+  validation: ValidationReport;
+  filePath: string | null;
+  fingerprint: FileFingerprint;
+}
+
+export interface PaneSelectionModifiers {
+  toggle?: boolean;
+  range?: boolean;
+}
+
+export interface CursorMoveOptions {
+  extendSelection?: boolean;
+  preserveSelection?: boolean;
+}
+
+export type CursorMovement = "up" | "down" | "home" | "end" | "pageUp" | "pageDown";
+
+export interface AppStoreState {
+  history: HistoryState | null;
+  repair: RepairState | null;
+  view: ViewState;
+  clipboard: ClipboardState;
+  aboutOpen: boolean;
+  inspectorOpen: boolean;
+  splitRatio: number;
+  status: StatusMessage | null;
+  persistentStatus: string | null;
+  focusTreeRequest: number;
+  focusTitleRequest: number;
+
+  setStatus(text: string, kind?: StatusMessage["kind"]): void;
+  clearStatus(id?: number): void;
+  loadOpenedFile(file: OpenedFile): void;
+  openFile(): Promise<void>;
+  openStartup(): Promise<void>;
+  saveAsCopy(): Promise<void>;
+  openAbout(): void;
+  closeAbout(): void;
+  setInspectorOpen(open: boolean): void;
+  setSplitRatio(ratio: number): void;
+  setPaneScrollTop(paneId: PaneId, scrollTop: number): void;
+  selectRow(paneId: PaneId, rowId: NodeId, modifiers?: PaneSelectionModifiers): void;
+  activatePane(paneId: PaneId): void;
+  toggleActivePane(): void;
+  toggleExpanded(paneId: PaneId, rowId: NodeId): void;
+  treeEnter(paneId: PaneId): void;
+  treeRight(paneId: PaneId): void;
+  treeLeft(paneId: PaneId): void;
+  moveCursor(paneId: PaneId, movement: CursorMovement, options?: CursorMoveOptions): void;
+  toggleCursorSelection(paneId: PaneId): void;
+  selectAllVisible(paneId: PaneId): void;
+  clearSelection(paneId: PaneId): void;
+  focusTitleField(): void;
+  undo(): void;
+  redo(): void;
+  quitApp(): void;
+}
+
+export function createEmptyPaneState(): PaneState {
+  return {
+    expanded: new Set<NodeId>(),
+    selection: [],
+    cursorId: null,
+    anchorId: null,
+    scrollTop: 0,
+  };
+}
+
+export function createInitialViewState(): ViewState {
+  return {
+    activePane: "left",
+    panes: { left: createEmptyPaneState(), right: createEmptyPaneState() },
+  };
+}
+
+export function getPresentDocument(state: AppStoreState): DocumentState | null {
+  return state.history?.present ?? null;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function applyViewFocus(doc: DocumentState, view: ViewState, focus: ViewFocus): ViewState {
+  const next = produce(view, (draft) => {
+    if (focus.activePane) draft.activePane = focus.activePane;
+    for (const paneId of ["left", "right"] as const) {
+      const paneFocus = focus.panes[paneId];
+      const pane = draft.panes[paneId];
+      const expanded = new Set<NodeId>(pane.expanded);
+      for (const id of paneFocus.selection) {
+        let parent = doc.nodes[id]?.parentId ?? null;
+        while (parent && parent !== doc.rootId) {
+          expanded.add(parent);
+          parent = doc.nodes[parent]?.parentId ?? null;
+        }
+      }
+      const visible = getVisibleRows(doc, expanded);
+      const visibleSet = new Set(visible);
+      pane.expanded.clear();
+      for (const id of expanded) {
+        if (doc.nodes[id]) pane.expanded.add(id);
+      }
+      pane.selection = visible.filter((id) => paneFocus.selection.includes(id));
+      const restoredCursor =
+        paneFocus.cursorId && visibleSet.has(paneFocus.cursorId)
+          ? paneFocus.cursorId
+          : pane.selection[0] ?? null;
+      pane.cursorId = restoredCursor;
+      pane.anchorId = restoredCursor;
+    }
+  });
+  return next;
+}
+
+export function createAppStore(provider: FileProvider) {
+  let statusCounter = 0;
+  const nextStatus = (text: string, kind: StatusMessage["kind"] = "info"): StatusMessage => {
+    statusCounter += 1;
+    return { id: statusCounter, text, kind };
+  };
+
+  return createStore<AppStoreState>((set, get) => {
+    const presentDoc = (): DocumentState | null => get().history?.present ?? null;
+
+    const setCursorTo = (
+      paneId: PaneId,
+      rowId: NodeId,
+      options: CursorMoveOptions = {},
+    ): void => {
+      const state = get();
+      const doc = presentDoc();
+      if (!doc) return;
+      const paneState = state.view.panes[paneId];
+      const visible = getVisibleRows(doc, paneState.expanded);
+      if (!visible.includes(rowId)) return;
+
+      let selection = paneState.selection;
+      let anchorId = paneState.anchorId;
+
+      if (options.extendSelection) {
+        const anchor = anchorId ?? paneState.cursorId ?? rowId;
+        const rangeSet = new Set(selectRange(visible, anchor, rowId));
+        selection = visible.filter((id) => rangeSet.has(id));
+        anchorId = anchor;
+      } else if (!options.preserveSelection) {
+        selection = [rowId];
+        anchorId = rowId;
+      }
+
+      const nextView = produce(state.view, (draft) => {
+        draft.activePane = paneId;
+        const pane = draft.panes[paneId];
+        pane.selection = [...selection];
+        pane.cursorId = rowId;
+        pane.anchorId = anchorId;
+      });
+      const reopenInspector = !options.preserveSelection && selection.length === 1;
+      set({
+        view: nextView,
+        inspectorOpen: reopenInspector ? true : state.inspectorOpen,
+        status: null,
+      });
+    };
+
+    return {
+      history: null,
+      repair: null,
+      view: createInitialViewState(),
+      clipboard: createClipboard(),
+      aboutOpen: false,
+      inspectorOpen: true,
+      splitRatio: 0.5,
+      status: null,
+      persistentStatus: null,
+      focusTreeRequest: 0,
+      focusTitleRequest: 0,
+
+      setStatus(text, kind = "info") {
+        set({ status: nextStatus(text, kind) });
+      },
+
+      clearStatus(id) {
+        const current = get().status;
+        if (!current) return;
+        if (id === undefined || current.id === id) set({ status: null });
+      },
+
+      loadOpenedFile(file) {
+        const result = loadPlacesBackup(file.content, {
+          filePath: file.path,
+          fingerprint: file.fingerprint,
+        });
+        if (result.status === "ok") {
+          const history = createHistory(result.document);
+          set({
+            history,
+            repair: null,
+            view: createInitialViewState(),
+            clipboard: createClipboard(),
+            inspectorOpen: true,
+            persistentStatus: null,
+            focusTreeRequest: get().focusTreeRequest + 1,
+            status: nextStatus(`Opened ${file.path}`),
+          });
+          return;
+        }
+        if (result.status === "repair") {
+          const count = result.validation.errors.length;
+          set({
+            history: null,
+            repair: {
+              raw: result.raw,
+              validation: result.validation,
+              filePath: file.path,
+              fingerprint: file.fingerprint,
+            },
+            view: createInitialViewState(),
+            clipboard: createClipboard(),
+            inspectorOpen: true,
+            persistentStatus: `Repair mode — ${count} error${count === 1 ? "" : "s"}`,
+            focusTreeRequest: get().focusTreeRequest + 1,
+            status: nextStatus(`Opened ${file.path} — repair mode`),
+          });
+          return;
+        }
+        set({
+          status: nextStatus(`Could not open ${file.path}: ${result.error}`, "error"),
+        });
+      },
+
+      async openFile() {
+        try {
+          const file = await provider.openFile();
+          if (!file) {
+            set({ status: nextStatus("Open cancelled") });
+            return;
+          }
+          get().loadOpenedFile(file);
+        } catch (error) {
+          set({ status: nextStatus(`Open failed: ${errorMessage(error)}`, "error") });
+        }
+      },
+
+      async openStartup() {
+        try {
+          const file = await provider.openStartup();
+          if (file) get().loadOpenedFile(file);
+        } catch (error) {
+          set({ status: nextStatus(`Open failed: ${errorMessage(error)}`, "error") });
+        }
+      },
+
+      async saveAsCopy() {
+        const state = get();
+        const doc = state.history?.present;
+        if (!doc || state.repair || doc.validation.errors.length > 0) {
+          set({
+            status: nextStatus("Save As is not available for this document.", "error"),
+          });
+          return;
+        }
+        try {
+          const text = serializeDocument(doc);
+          const saved = await provider.saveCopy(text);
+          if (!saved) {
+            set({ status: nextStatus("Save cancelled") });
+            return;
+          }
+          set({ status: nextStatus(`Saved 2-space indented copy to ${saved.path}`) });
+        } catch (error) {
+          set({ status: nextStatus(`Save failed: ${errorMessage(error)}`, "error") });
+        }
+      },
+
+      openAbout() {
+        set({ aboutOpen: true });
+      },
+
+      closeAbout() {
+        set({ aboutOpen: false });
+      },
+
+      setInspectorOpen(open) {
+        set({ inspectorOpen: open });
+      },
+
+      setSplitRatio(ratio) {
+        if (!Number.isFinite(ratio)) return;
+        set({ splitRatio: Math.min(0.85, Math.max(0.15, ratio)) });
+      },
+
+      setPaneScrollTop(paneId, scrollTop) {
+        const state = get();
+        const pane = state.view.panes[paneId];
+        if (pane.scrollTop === scrollTop) return;
+        const nextView = produce(state.view, (draft) => {
+          draft.panes[paneId].scrollTop = scrollTop;
+        });
+        set({ view: nextView });
+      },
+
+      selectRow(paneId, rowId, modifiers = {}) {
+        const state = get();
+        const doc = presentDoc();
+        if (!doc) return;
+        const paneState = state.view.panes[paneId];
+        const visible = getVisibleRows(doc, paneState.expanded);
+        if (!visible.includes(rowId)) return;
+
+        let selection: NodeId[];
+        let anchorId = paneState.anchorId;
+        if (modifiers.range) {
+          const anchor = anchorId ?? rowId;
+          const rangeSet = new Set(selectRange(visible, anchor, rowId));
+          selection = visible.filter((id) => rangeSet.has(id));
+          anchorId = anchor;
+        } else if (modifiers.toggle) {
+          const toggled = new Set(toggleSelection(paneState.selection, rowId));
+          selection = visible.filter((id) => toggled.has(id));
+        } else {
+          selection = [rowId];
+          anchorId = rowId;
+        }
+        selection = visible.filter((id) => selection.includes(id));
+
+        const nextView = produce(state.view, (draft) => {
+          draft.activePane = paneId;
+          const pane = draft.panes[paneId];
+          pane.selection = [...selection];
+          pane.cursorId = rowId;
+          pane.anchorId = anchorId;
+        });
+        set({
+          view: nextView,
+          inspectorOpen: selection.length === 1 ? true : state.inspectorOpen,
+          status: null,
+        });
+      },
+
+      activatePane(paneId) {
+        const state = get();
+        if (state.view.activePane === paneId) return;
+        const nextView = produce(state.view, (draft) => {
+          draft.activePane = paneId;
+        });
+        set({ view: nextView, status: null });
+      },
+
+      toggleActivePane() {
+        const state = get();
+        const nextPane: PaneId = state.view.activePane === "left" ? "right" : "left";
+        const nextView = produce(state.view, (draft) => {
+          draft.activePane = nextPane;
+        });
+        set({
+          view: nextView,
+          focusTreeRequest: state.focusTreeRequest + 1,
+          status: null,
+        });
+      },
+
+      toggleExpanded(paneId, rowId) {
+        const state = get();
+        const doc = presentDoc();
+        if (!doc) return;
+        const node = doc.nodes[rowId];
+        if (!node || node.children.length === 0) return;
+        const pane = state.view.panes[paneId];
+        const wasExpanded = pane.expanded.has(rowId);
+        const expandedAfter = new Set(pane.expanded);
+        if (wasExpanded) expandedAfter.delete(rowId);
+        else expandedAfter.add(rowId);
+
+        let nextPane: PaneState = { ...pane, expanded: expandedAfter };
+        if (wasExpanded) {
+          nextPane = reconcileCollapse(doc, nextPane, rowId, expandedAfter);
+        }
+
+        const nextView = produce(state.view, (draft) => {
+          const draftPane = draft.panes[paneId];
+          draftPane.expanded.clear();
+          for (const id of expandedAfter) draftPane.expanded.add(id);
+          draftPane.selection = [...nextPane.selection];
+          draftPane.cursorId = nextPane.cursorId;
+          draftPane.anchorId = nextPane.anchorId;
+        });
+        set({ view: nextView, status: null });
+      },
+
+      treeEnter(paneId) {
+        const state = get();
+        const doc = presentDoc();
+        if (!doc) return;
+        const cursorId = state.view.panes[paneId].cursorId;
+        if (!cursorId) return;
+        const node = doc.nodes[cursorId];
+        if (!node) return;
+        if (node.children.length > 0) get().toggleExpanded(paneId, cursorId);
+      },
+
+      treeRight(paneId) {
+        const state = get();
+        const doc = presentDoc();
+        if (!doc) return;
+        const pane = state.view.panes[paneId];
+        const cursorId = pane.cursorId;
+        if (!cursorId) return;
+        const node = doc.nodes[cursorId];
+        if (!node || node.children.length === 0) return;
+        if (!pane.expanded.has(cursorId)) {
+          get().toggleExpanded(paneId, cursorId);
+        } else {
+          setCursorTo(paneId, node.children[0]);
+        }
+      },
+
+      treeLeft(paneId) {
+        const state = get();
+        const doc = presentDoc();
+        if (!doc) return;
+        const pane = state.view.panes[paneId];
+        const cursorId = pane.cursorId;
+        if (!cursorId) return;
+        const node = doc.nodes[cursorId];
+        if (!node) return;
+        if (node.children.length > 0 && pane.expanded.has(cursorId)) {
+          get().toggleExpanded(paneId, cursorId);
+          return;
+        }
+        const parentId = node.parentId;
+        if (!parentId || parentId === doc.rootId) return;
+        const visible = getVisibleRows(doc, pane.expanded);
+        if (visible.includes(parentId)) setCursorTo(paneId, parentId);
+      },
+
+      moveCursor(paneId, movement, options = {}) {
+        const state = get();
+        const doc = presentDoc();
+        if (!doc) return;
+        const pane = state.view.panes[paneId];
+        const visible = getVisibleRows(doc, pane.expanded);
+        if (visible.length === 0) return;
+        const currentIndex =
+          pane.cursorId !== null ? visible.indexOf(pane.cursorId) : -1;
+        const base = currentIndex >= 0 ? currentIndex : 0;
+        let nextIndex = base;
+        switch (movement) {
+          case "up":
+            nextIndex = currentIndex >= 0 ? Math.max(0, base - 1) : 0;
+            break;
+          case "down":
+            nextIndex = currentIndex >= 0 ? Math.min(visible.length - 1, base + 1) : 0;
+            break;
+          case "home":
+            nextIndex = 0;
+            break;
+          case "end":
+            nextIndex = visible.length - 1;
+            break;
+          case "pageUp":
+            nextIndex = Math.max(0, base - 10);
+            break;
+          case "pageDown":
+            nextIndex = Math.min(visible.length - 1, base + 10);
+            break;
+          default:
+            nextIndex = base;
+        }
+        setCursorTo(paneId, visible[nextIndex], options);
+      },
+
+      toggleCursorSelection(paneId) {
+        const state = get();
+        const doc = presentDoc();
+        if (!doc) return;
+        const pane = state.view.panes[paneId];
+        const cursorId = pane.cursorId;
+        if (!cursorId) return;
+        const visible = getVisibleRows(doc, pane.expanded);
+        if (!visible.includes(cursorId)) return;
+        const toggled = new Set(toggleSelection(pane.selection, cursorId));
+        const selection = visible.filter((id) => toggled.has(id));
+        const nextView = produce(state.view, (draft) => {
+          draft.activePane = paneId;
+          draft.panes[paneId].selection = selection;
+          draft.panes[paneId].anchorId = pane.anchorId ?? cursorId;
+        });
+        set({
+          view: nextView,
+          inspectorOpen: selection.length === 1 ? true : state.inspectorOpen,
+          status: null,
+        });
+      },
+
+      selectAllVisible(paneId) {
+        const state = get();
+        const doc = presentDoc();
+        if (!doc) return;
+        const pane = state.view.panes[paneId];
+        const visible = getVisibleRows(doc, pane.expanded);
+        const selectable = visible.filter((id) => Boolean(doc.nodes[id]));
+        const cursorId =
+          pane.cursorId !== null && selectable.includes(pane.cursorId)
+            ? pane.cursorId
+            : selectable[0] ?? null;
+        const anchorId = cursorId;
+        const nextView = produce(state.view, (draft) => {
+          draft.activePane = paneId;
+          draft.panes[paneId].selection = [...selectable];
+          draft.panes[paneId].cursorId = cursorId;
+          draft.panes[paneId].anchorId = anchorId;
+        });
+        set({
+          view: nextView,
+          inspectorOpen: selectable.length === 1 ? true : state.inspectorOpen,
+          status: null,
+        });
+      },
+
+      clearSelection(paneId) {
+        const state = get();
+        if (!presentDoc()) return;
+        const pane = state.view.panes[paneId];
+        const nextView = produce(state.view, (draft) => {
+          draft.activePane = paneId;
+          draft.panes[paneId].selection = [];
+          draft.panes[paneId].anchorId = pane.cursorId;
+        });
+        set({ view: nextView, status: null });
+      },
+
+      focusTitleField() {
+        const state = get();
+        const doc = presentDoc();
+        if (!doc) return;
+        const targets = getCommandTargets(doc, state.view.panes[state.view.activePane]);
+        if (!targets.editNodeId) return;
+        set({
+          inspectorOpen: true,
+          focusTitleRequest: state.focusTitleRequest + 1,
+        });
+      },
+
+      undo() {
+        const state = get();
+        if (!state.history) return;
+        const result = undoHistory(state.history);
+        if (!result.entry) return;
+        const doc = result.history.present;
+        const nextView = result.view
+          ? applyViewFocus(doc, state.view, result.view)
+          : state.view;
+        set({
+          history: result.history,
+          view: nextView,
+          status: nextStatus(`Undo: ${result.entry.label}`),
+        });
+      },
+
+      redo() {
+        const state = get();
+        if (!state.history) return;
+        const result = redoHistory(state.history);
+        if (!result.entry) return;
+        const doc = result.history.present;
+        const nextView = result.view
+          ? applyViewFocus(doc, state.view, result.view)
+          : state.view;
+        set({
+          history: result.history,
+          view: nextView,
+          status: nextStatus(`Redo: ${result.entry.label}`),
+        });
+      },
+
+      quitApp() {
+        if (isWailsRuntime()) {
+          quitApplication();
+        } else {
+          set({ status: nextStatus("Quit requested") });
+        }
+      },
+    };
+  });
+}
+
+export type AppStore = ReturnType<typeof createAppStore>;
+
+export function isAppDirty(state: AppStoreState): boolean {
+  return state.history ? state.history.revision !== state.history.savedRevision : false;
+}
+
+export function hasValidationErrors(state: AppStoreState): boolean {
+  if (state.repair) return state.repair.validation.errors.length > 0;
+  return (state.history?.present.validation.errors.length ?? 0) > 0;
+}

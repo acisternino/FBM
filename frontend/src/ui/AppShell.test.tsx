@@ -1,0 +1,433 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import App from "../App";
+import { createFakeFileProvider } from "../platform/fake";
+import {
+  cloneJson,
+  createRichPlacesDoc,
+  createValidPlacesDoc,
+  findChild,
+  makeOpaque,
+  makeSeparator,
+} from "../schema/places/fixtures/builders";
+import { MINIMAL_PLACES_BACKUP_JSON } from "../schema/places/fixtures/minimal";
+
+function minimalAppProvider() {
+  return createFakeFileProvider();
+}
+
+function richAppProvider() {
+  return createFakeFileProvider({ sampleContent: JSON.stringify(createRichPlacesDoc()) });
+}
+
+async function openMinimalApp(user: ReturnType<typeof userEvent.setup>) {
+  render(<App provider={minimalAppProvider()} />);
+  await user.click(screen.getByTestId("toolbar-open"));
+  await waitFor(() => expect(screen.getByTestId("status-message")).toHaveTextContent("Opened"));
+}
+
+async function openRichApp(user: ReturnType<typeof userEvent.setup>) {
+  render(<App provider={richAppProvider()} />);
+  await user.click(screen.getByTestId("toolbar-open"));
+  await waitFor(() => expect(screen.getByTestId("status-message")).toHaveTextContent("Opened"));
+}
+
+function expandLeft(user: ReturnType<typeof userEvent.setup>, rowId: string) {
+  const row = screen.getByTestId(`tree-row-left-${rowId}`);
+  const chevron = within(row).getByRole("button");
+  fireEvent.pointerDown(chevron, { button: 0 });
+  return row;
+}
+
+function selectRow(pane: "left" | "right", rowId: string, init: Record<string, unknown> = {}) {
+  const row = screen.getByTestId(`tree-row-${pane}-${rowId}`);
+  fireEvent.pointerDown(row, { button: 0, ...init });
+  return row;
+}
+
+describe("Milestone 3 application shell", () => {
+  it("renders the shell chrome in the empty state with synced disabled states", () => {
+    render(<App provider={minimalAppProvider()} />);
+    expect(screen.getByRole("menubar")).toBeInTheDocument();
+    expect(screen.getByTestId("menu-trigger-file")).toHaveTextContent("File");
+    expect(screen.getByTestId("menu-trigger-help")).toHaveTextContent("Help");
+    expect(screen.getByRole("toolbar")).toBeInTheDocument();
+
+    expect(screen.getByTestId("toolbar-open")).toBeEnabled();
+    expect(screen.getByTestId("toolbar-save")).toBeDisabled();
+    expect(screen.getByTestId("toolbar-save-as")).toBeDisabled();
+    expect(screen.getByTestId("toolbar-about")).toBeEnabled();
+
+    expect(screen.getByTestId("pane-left")).toBeInTheDocument();
+    expect(screen.getByTestId("pane-right")).toBeInTheDocument();
+    expect(screen.getByTestId("splitter")).toHaveAttribute("aria-valuenow", "50");
+    expect(screen.getByTestId("inspector")).toBeInTheDocument();
+    expect(screen.getByTestId("statusbar")).toBeInTheDocument();
+    expect(screen.getByTestId("status-message")).toHaveTextContent("Ready");
+    expect(screen.getByTestId("status-file")).toHaveTextContent("No file");
+    expect(screen.getByTestId("status-selection")).toHaveTextContent("Left: none");
+    expect(screen.getAllByTestId("pane-empty-left")).toHaveLength(1);
+    expect(screen.getByTestId("inspector-empty")).toHaveTextContent(
+      "Select a single item to edit",
+    );
+    expect(screen.queryByTestId("validation-badge")).not.toBeInTheDocument();
+    expect(document.title).toBe("fbm");
+  });
+
+  it("opens a document and shows friendly built-in labels, stats, counts and title", async () => {
+    const user = userEvent.setup();
+    await openMinimalApp(user);
+
+    const leftPane = screen.getByTestId("pane-left");
+    expect(within(leftPane).getAllByRole("treeitem")).toHaveLength(4);
+    expect(within(leftPane).getByRole("treeitem", { name: "Bookmarks Menu" })).toBeInTheDocument();
+    expect(within(leftPane).getByRole("treeitem", { name: "Bookmarks Toolbar" })).toBeInTheDocument();
+    expect(within(leftPane).getByRole("treeitem", { name: "Other Bookmarks" })).toBeInTheDocument();
+    expect(within(leftPane).getByRole("treeitem", { name: "Mobile Bookmarks" })).toBeInTheDocument();
+    expect(within(leftPane).queryByText("menu")).not.toBeInTheDocument();
+
+    expect(screen.getByTestId("status-message")).toHaveTextContent(
+      "Opened /virtual/bookmarks-2026-12-26.json",
+    );
+    expect(screen.getByTestId("status-file")).toHaveTextContent("bookmarks-2026-12-26.json");
+    expect(screen.getByTestId("status-file").getAttribute("title")).toMatch(
+      /^\/virtual\/bookmarks-2026-12-26\.json \(\d[\d,]* bytes\)$/,
+    );
+    expect(screen.getByTestId("status-counts")).toHaveTextContent(
+      "9 nodes · 6 folders · 2 bookmarks · 1 separator",
+    );
+    expect(screen.getByTestId("toolbar-save")).toBeDisabled();
+    expect(screen.getByTestId("toolbar-save-as")).toBeEnabled();
+    expect(screen.queryByTestId("dirty-marker")).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(document.title).toBe("fbm — bookmarks-2026-12-26.json"),
+    );
+  });
+
+  it("expands chevrons without selecting and keeps pane expansion independent", async () => {
+    const user = userEvent.setup();
+    await openMinimalApp(user);
+    const menuRow = screen.getByTestId("tree-row-left-menu________");
+    const chevron = within(menuRow).getByRole("button", { name: "Expand Bookmarks Menu" });
+    fireEvent.pointerDown(chevron, { button: 0 });
+
+    const leftPane = screen.getByTestId("pane-left");
+    const rightPane = screen.getByTestId("pane-right");
+    expect(within(leftPane).getAllByRole("treeitem")).toHaveLength(6);
+    expect(within(leftPane).getByText("Mozilla Firefox")).toBeInTheDocument();
+    expect(within(leftPane).getByText("Separator")).toBeInTheDocument();
+    expect(within(rightPane).getAllByRole("treeitem")).toHaveLength(4);
+    expect(screen.getByTestId("inspector-empty")).toBeInTheDocument();
+    expect(menuRow).not.toHaveAttribute("data-selected", "true");
+    expect(menuRow).not.toHaveAttribute("data-cursor", "true");
+
+    // Double-clicking a container toggles it.
+    const folderRow = within(leftPane).getByText("Mozilla Firefox").closest(".tree-row") as HTMLElement;
+    fireEvent.doubleClick(folderRow);
+    expect(within(leftPane).getByText("Firefox Help & Tips")).toBeInTheDocument();
+    expect(within(rightPane).queryByText("Firefox Help & Tips")).not.toBeInTheDocument();
+
+    // Collapsing again works through the chevron.
+    const collapse = within(menuRow).getByRole("button", { name: "Collapse Bookmarks Menu" });
+    fireEvent.pointerDown(collapse, { button: 0 });
+    expect(within(leftPane).getAllByRole("treeitem")).toHaveLength(4);
+  });
+
+  it("handles single, range and toggle selection, multi inspector state, active pane and status", async () => {
+    const user = userEvent.setup();
+    await openRichApp(user);
+    expandLeft(user, "menu________");
+    const left = screen.getByTestId("pane-left");
+
+    selectRow("left", "aaaaaaaaaaaa");
+    expect(screen.getByTestId("tree-row-left-aaaaaaaaaaaa")).toHaveAttribute("data-selected", "true");
+    expect(screen.getByTestId("tree-row-left-aaaaaaaaaaaa")).toHaveAttribute("data-cursor", "true");
+    expect(screen.getByTestId("status-selection")).toHaveTextContent("Left: 1 selected");
+    expect(screen.getByTestId("inspector-title")).toHaveValue("Zebra");
+    expect(screen.getByTestId("inspector-title")).toHaveAttribute("readonly");
+    expect(screen.getByTestId("inspector-uri")).toHaveValue("https://example.com/zebra");
+    expect(screen.getByTestId("inspector-tags")).toHaveValue("work,alpha");
+    expect(within(left).getByTestId("tree-row-left-menu________")).not.toHaveAttribute(
+      "data-selected",
+      "true",
+    );
+
+    // Shift-click range from current anchor (aaaaaaaaaaaa) to ffffffffffff.
+    selectRow("left", "ffffffffffff", { shiftKey: true });
+    expect(screen.getByTestId("status-selection")).toHaveTextContent("Left: 4 selected");
+    expect(screen.getByTestId("inspector-multi")).toHaveTextContent("4 items selected");
+    expect(screen.queryByTestId("inspector-title")).not.toBeInTheDocument();
+
+    // Toggle one off and back on.
+    selectRow("left", "ssssssssssss", { ctrlKey: true });
+    expect(screen.getByTestId("status-selection")).toHaveTextContent("Left: 3 selected");
+    // New active pane on selecting in right pane.
+    selectRow("right", "toolbar_____");
+    expect(screen.getByTestId("pane-right")).toHaveAttribute("data-active", "true");
+    expect(screen.getByTestId("pane-left")).not.toHaveAttribute("data-active");
+    expect(screen.getByTestId("status-selection")).toHaveTextContent("Right: 1 selected");
+    expect(screen.getByTestId("inspector-title")).toHaveValue("Bookmarks Toolbar");
+    expect(screen.getByTestId("inspector-title")).toHaveValue("Bookmarks Toolbar"); // friendly label
+  });
+
+  it("shows separator and opaque badges and read-only inspector states", async () => {
+    const doc = cloneJson(createValidPlacesDoc()) as Record<string, unknown>;
+    const menu = findChild(doc, "menu________")!;
+    (menu.children as unknown[]).push(
+      makeSeparator({ guid: "sepbadge1234", index: 1, id: 901 }),
+      makeOpaque({ guid: "opaqueaaaaaa", title: "Mystery", index: 2, id: 900 }),
+    );
+    const user = userEvent.setup();
+    render(<App provider={createFakeFileProvider({ sampleContent: JSON.stringify(doc) })} />);
+    await user.click(screen.getByTestId("toolbar-open"));
+    await waitFor(() => expect(screen.getByTestId("status-message")).toHaveTextContent("Opened"));
+    expandLeft(user, "menu________");
+    const left = screen.getByTestId("pane-left");
+    expect(within(left).getByText("unknown")).toBeInTheDocument();
+    expect(within(left).getByText("Separator")).toBeInTheDocument();
+    selectRow("left", "opaqueaaaaaa");
+    expect(screen.getByTestId("inspector-type")).toHaveTextContent("Unknown (read-only)");
+    expect(screen.getByTestId("inspector-title")).toHaveValue("Mystery");
+    selectRow("left", "sepbadge1234");
+    expect(screen.getByTestId("inspector-type")).toHaveTextContent("Separator");
+    expect(screen.getByTestId("inspector-title")).toHaveValue("");
+  });
+
+  it("exposes Extra fields and Advanced sections for a bookmark with unknown data", async () => {
+    const user = userEvent.setup();
+    await openRichApp(user);
+    expandLeft(user, "menu________");
+    expandLeft(user, "ffffffffffff");
+    selectRow("left", "cccccccccccc");
+    expect(screen.getByTestId("inspector-title")).toHaveValue("Nested");
+    const extra = screen.getByTestId("inspector-extra-fields");
+    expect(extra).toHaveTextContent("unknownField");
+    expect(screen.getByText("Advanced")).toBeInTheDocument();
+    expect(screen.getByText("cccccccccccc")).toBeInTheDocument();
+    expect(screen.getByTestId("inspector-type")).toHaveTextContent("Bookmark");
+  });
+
+  it("reconciles collapse in the UI and reopens inspector on single selection", async () => {
+    const user = userEvent.setup();
+    await openRichApp(user);
+    expandLeft(user, "menu________");
+    expandLeft(user, "ffffffffffff");
+    selectRow("left", "cccccccccccc");
+    expect(screen.getByTestId("inspector-title")).toHaveValue("Nested");
+
+    // Collapse inspector manually, then select a single node to reopen.
+    await user.click(screen.getByTestId("inspector-toggle"));
+    expect(screen.getByTestId("inspector")).toHaveAttribute("data-open", "false");
+    expect(screen.queryByTestId("inspector-body")).not.toBeInTheDocument();
+    selectRow("left", "dddddddddddd");
+    expect(screen.getByTestId("inspector")).toHaveAttribute("data-open", "true");
+    expect(screen.getByTestId("inspector-title")).toHaveValue("alpha");
+
+    // Select the hidden descendant again, then collapse its folder via chevron.
+    selectRow("left", "cccccccccccc");
+    const folderRow = screen.getByTestId("tree-row-left-ffffffffffff");
+    fireEvent.pointerDown(within(folderRow).getByRole("button"), { button: 0 });
+    expect(screen.queryByTestId("tree-row-left-cccccccccccc")).not.toBeInTheDocument();
+    expect(screen.getByTestId("tree-row-left-ffffffffffff")).toHaveAttribute("data-cursor", "true");
+    expect(screen.getByTestId("inspector-empty")).toBeInTheDocument();
+  });
+
+  it("supports tree keyboard navigation, selection and Tab pane switching", async () => {
+    const user = userEvent.setup();
+    await openMinimalApp(user);
+    expandLeft(user, "menu________");
+    selectRow("left", "menu________");
+
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByTestId("tree-row-left-KqtHyRpn9LM4")).toHaveAttribute("data-cursor", "true");
+    expect(screen.getByTestId("tree-row-left-KqtHyRpn9LM4")).toHaveAttribute("data-selected", "true");
+
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getByTestId("tree-row-left-KqtHyRpn9LM4")).toHaveAttribute("data-expanded", "true");
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getByTestId("tree-row-left-h0AbCdEfGh12")).toHaveAttribute("data-cursor", "true");
+    await user.keyboard("{ArrowLeft}");
+    expect(screen.getByTestId("tree-row-left-KqtHyRpn9LM4")).toHaveAttribute("data-cursor", "true");
+    await user.keyboard("{ArrowLeft}");
+    expect(screen.getByTestId("tree-row-left-KqtHyRpn9LM4")).toHaveAttribute(
+      "data-expanded",
+      "false",
+    );
+
+    await user.keyboard("{Enter}");
+    expect(screen.getByTestId("tree-row-left-KqtHyRpn9LM4")).toHaveAttribute("data-expanded", "true");
+    await user.keyboard(" ");
+    expect(screen.getByTestId("tree-row-left-KqtHyRpn9LM4")).not.toHaveAttribute(
+      "data-selected",
+      "true",
+    );
+    await user.keyboard(" ");
+    expect(screen.getByTestId("tree-row-left-KqtHyRpn9LM4")).toHaveAttribute("data-selected", "true");
+    await user.keyboard("{Control>}a{/Control}");
+    expect(screen.getByTestId("status-selection")).toHaveTextContent("Left: 7 selected");
+    await user.keyboard("{Escape}");
+    expect(screen.getByTestId("status-selection")).toHaveTextContent("Left: none");
+    expect(screen.getByTestId("inspector-empty")).toBeInTheDocument();
+    expect(screen.getByTestId("tree-row-left-KqtHyRpn9LM4")).toHaveAttribute("data-cursor", "true");
+
+    await user.keyboard("{Tab}");
+    expect(screen.getByTestId("pane-right")).toHaveAttribute("data-active", "true");
+    expect(screen.getByTestId("status-selection")).toHaveTextContent("Right: none");
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByTestId("pane-right").querySelector('[role="tree"]'),
+      ),
+    );
+    await user.keyboard("{Tab}");
+    expect(screen.getByTestId("pane-left")).toHaveAttribute("data-active", "true");
+  });
+
+  it("supports F2 focus-title, menu keyboard navigation and disabled-state sync", async () => {
+    const user = userEvent.setup();
+    await openRichApp(user);
+    expandLeft(user, "menu________");
+    selectRow("left", "aaaaaaaaaaaa");
+
+    // F2 opens inspector (if collapsed) and focuses the title field.
+    await user.click(screen.getByTestId("inspector-toggle"));
+    expect(screen.getByTestId("inspector")).toHaveAttribute("data-open", "false");
+    const leftTree = screen.getByTestId("pane-left").querySelector('[role="tree"]') as HTMLElement;
+    leftTree.focus();
+    await user.keyboard("{F2}");
+    await waitFor(() =>
+      expect(screen.getByTestId("inspector")).toHaveAttribute("data-open", "true"),
+    );
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByTestId("inspector-title")),
+    );
+
+    // Menu keyboard: open File, skip disabled Save, move to Save As, switch to Help, activate About.
+    const fileTrigger = screen.getByTestId("menu-trigger-file");
+    fileTrigger.focus();
+    await user.keyboard("{ArrowDown}");
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByTestId("menu-item-file.open")),
+    );
+    expect(screen.getByTestId("menu-item-file.save")).toBeDisabled();
+    expect(screen.getByTestId("menu-item-file.saveAs")).toBeEnabled();
+    await user.keyboard("{ArrowDown}");
+    expect(document.activeElement).toBe(screen.getByTestId("menu-item-file.saveAs"));
+    await user.keyboard("{ArrowRight}");
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByTestId("menu-item-help.about")),
+    );
+    await user.keyboard("{Enter}");
+    expect(screen.getByTestId("about-dialog")).toBeInTheDocument();
+    expect(document.activeElement).toBe(screen.getByTestId("about-ok"));
+    await user.keyboard("{Escape}");
+    expect(screen.queryByTestId("about-dialog")).not.toBeInTheDocument();
+
+    // Escape closes an open menu and restores focus to its trigger.
+    fileTrigger.focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.getByTestId("menu-file")).toBeInTheDocument());
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByTestId("menu-item-file.open")),
+    );
+    await user.keyboard("{Escape}");
+    expect(screen.queryByTestId("menu-file")).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(fileTrigger);
+
+    // Outside click closes menu.
+    await user.click(fileTrigger);
+    await waitFor(() => expect(screen.getByTestId("menu-file")).toBeInTheDocument());
+    fireEvent.pointerDown(screen.getByTestId("workspace"));
+    expect(screen.queryByTestId("menu-file")).not.toBeInTheDocument();
+  });
+
+  it("opens About from the toolbar, closes via OK/backdrop and traps focus", async () => {
+    const user = userEvent.setup();
+    render(<App provider={minimalAppProvider()} />);
+    await user.click(screen.getByTestId("toolbar-about"));
+    const dialog = screen.getByTestId("about-dialog");
+    expect(dialog).toBeInTheDocument();
+    expect(dialog).toHaveTextContent("fbm");
+    expect(dialog).toHaveTextContent("Version 0.1.0");
+    expect(document.activeElement).toBe(screen.getByTestId("about-ok"));
+    await user.keyboard("{Tab}");
+    expect(document.activeElement).toBe(screen.getByTestId("about-ok"));
+    await user.click(screen.getByTestId("about-ok"));
+    expect(screen.queryByTestId("about-dialog")).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId("toolbar-about"));
+    fireEvent.pointerDown(screen.getByTestId("about-backdrop"));
+    expect(screen.queryByTestId("about-dialog")).not.toBeInTheDocument();
+  });
+
+  it("shows validation badge, opens the validation panel, and auto-clears status messages", async () => {
+    vi.useFakeTimers();
+    try {
+      const content = JSON.stringify(createRichPlacesDoc());
+      const base = createFakeFileProvider({ sampleContent: content });
+      const provider = {
+        ...base,
+        openStartup: async () => ({
+          path: "/virtual/rich.json",
+          content,
+          fingerprint: {
+            size: content.length,
+            mtime: "2026-12-26T12:00:00Z",
+            sha256: "0".repeat(64),
+          },
+        }),
+      };
+      render(<App provider={provider} />);
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(screen.getByTestId("status-message")).toHaveTextContent(/Opened \/virtual\/rich\.json/);
+      const badge = screen.getByTestId("validation-badge");
+      expect(badge).toHaveTextContent(/warning/);
+      fireEvent.click(badge);
+      const panel = screen.getByTestId("validation-panel");
+      expect(panel).toHaveTextContent("Validation");
+      expect(panel).toHaveTextContent("non-canonical-tags");
+      expect(panel).toHaveTextContent("unknown-field");
+      fireEvent.click(screen.getByTestId("validation-close"));
+      expect(screen.queryByTestId("validation-panel")).not.toBeInTheDocument();
+
+      act(() => {
+        vi.advanceTimersByTime(5000);
+      });
+      expect(screen.getByTestId("status-message")).toHaveTextContent("Ready");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("lets the splitter resize via keyboard and reset by double-click", async () => {
+    render(<App provider={minimalAppProvider()} />);
+    const splitter = screen.getByTestId("splitter");
+    expect(splitter).toHaveAttribute("aria-valuenow", "50");
+    fireEvent.keyDown(splitter, { key: "ArrowRight" });
+    expect(splitter).toHaveAttribute("aria-valuenow", "52");
+    fireEvent.keyDown(splitter, { key: "ArrowLeft" });
+    expect(splitter).toHaveAttribute("aria-valuenow", "50");
+    fireEvent.keyDown(splitter, { key: "End" });
+    expect(splitter).toHaveAttribute("aria-valuenow", "50");
+    fireEvent.keyDown(splitter, { key: "ArrowRight" });
+    fireEvent.doubleClick(splitter);
+    expect(splitter).toHaveAttribute("aria-valuenow", "50");
+  });
+
+  it("bundles light/dark theme tokens locally", () => {
+    const css = readFileSync(resolve(process.cwd(), "src/ui/tokens.css"), "utf8");
+    expect(css).toContain(":root");
+    expect(css).toContain("--bg:");
+    expect(css).toContain("--surface:");
+    expect(css).toContain("--accent:");
+    expect(css).toContain("@media (prefers-color-scheme: dark)");
+    expect(css).toContain("--row-height:");
+    expect(css).not.toMatch(/https?:\/\//);
+    expect(MINIMAL_PLACES_BACKUP_JSON).toContain("root________");
+  });
+});

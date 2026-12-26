@@ -44,4 +44,20 @@ export function setDefaultFileProviderForTests(provider: FileProvider | null): v
   defaultProvider = provider;
 }
 
+export function setWindowTitle(title: string): void {
+  if (typeof document !== "undefined") document.title = title;
+  if (isWailsRuntime()) {
+    void import("@wailsio/runtime")
+      .then(({ Window }) => Window.SetTitle(title))
+      .catch(() => {});
+  }
+}
+
+export function quitApplication(): void {
+  if (!isWailsRuntime()) return;
+  void import("@wailsio/runtime")
+    .then(({ Application }) => Application.Quit())
+    .catch(() => {});
+}
+
 export type { FileProvider };
