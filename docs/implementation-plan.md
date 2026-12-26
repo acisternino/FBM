@@ -42,7 +42,7 @@ Reference fixture: `testdata/bookmarks-sample.json` — a deterministic, entirel
 | Validation | **Raw-text pre-scan** (`prescan.ts`) + **Zod** (or hand-written validator) + semantic checks in TS | Pre-scan rejects duplicate keys and unsafe integer tokens before parse; then load-time validation on a raw occurrence tree (errors vs warnings), per-field edit validation, repair mode. |
 | Backend (Go) | Thin `DocumentService` + `PreferencesService` | Native open/save dialogs, raw JSON byte transport, atomic save, mandatory backup copy, SHA-256 + mtime/size fingerprint for external-change detection; raw UTF-8 preferences JSON under the OS user config directory. (Recent files, window geometry, single-instance are post-MVP, §12.) |
 | Tests | **Vitest** (model/ops/validator), **React Testing Library** (components), **Playwright** (browser dev build, DnD/keyboard), `go test` (shell) | |
-| Build | Wails Taskfile-based build, with thin top-level Makefile convenience targets | Pin Wails version; do not follow nightlies. |
+| Build | Wails Taskfile-based build, Makefile wrappers, and `VERSION`-driven metadata synchronization | Pin Wails version; do not follow nightlies. `make sync-version` updates generated metadata after a version bump; read-only `make check-version` guards `dev`, `build`, `package`, `appimage`, `dmg`, and `check`. |
 
 Platform baseline: Windows 10/11 (WebView2, preinstalled); macOS (WKWebView, Xcode CLT for builds); Linux GTK4 + WebKitGTK 6.0, i.e. Ubuntu 24.04+/Debian 13+/Fedora 40+. The legacy GTK3 fallback is gone in v3.1+, so older Linux distros are not a target.
 
@@ -423,10 +423,12 @@ The schema subagent identified the document as an **uncompressed Firefox Places 
 ```
 FBM/
   main.go
+  VERSION                  # authoritative application version
   internal/docsvc/        # service.go, preferences.go, atomic_write.go, fingerprint.go, tests
   frontend/
     src/
       main.tsx, App.tsx
+      generated/          # generated APP_VERSION constant from root VERSION
       model/              # types.ts, store.ts, commands.ts, operations.ts,
                           # selection.ts, clipboard.ts, history.ts, sort.ts, dnd.ts,
                           # preferences.ts (pure model/parse/serialize/row height),
@@ -445,11 +447,12 @@ FBM/
       keys/               # keymap.ts, platform.ts
       platform/           # fileProvider.ts (incl. preferences transport), wails.ts, fake.ts
     e2e/
-    scripts/              # generate-sample-fixture.mjs, m9-firefox-acceptance.mjs
+    scripts/              # generate-sample-fixture.mjs, sync-version.mjs,
+                          # m9-firefox-acceptance.mjs
   testdata/               # shared synthetic Places fixture + documentation
   build/                  # Wails build assets (generated)
   Taskfile.yml             # canonical Wails build/test tasks
-  Makefile                 # thin convenience wrappers around Taskfile.yml
+  Makefile                 # Wails wrappers + version sync/check targets
 ```
 
 ## 15. Milestones

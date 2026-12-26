@@ -164,9 +164,11 @@ make typecheck
 make test-e2e             # Playwright Chromium tests (system Chromium if present)
 make test-firefox         # real Firefox restore acceptance (disposable profiles)
 make package              # host platform packaging (Linux includes AppImage)
+make sync-version         # update generated metadata from VERSION
+make check-version        # verify metadata against VERSION without writing
 make appimage             # Linux only; create just the AppImage (may download tools)
 make dmg                  # macOS only; create the .app and styled DMG
-make check                # typecheck + test + test-e2e
+make check                # check-version + typecheck + test + test-e2e
 wails3 task bench:m3      # 20k-node two-pane benchmark in headless Chromium
 ```
 
@@ -174,6 +176,20 @@ The top-level `Makefile` is a thin wrapper around `Taskfile.yml`; direct
 `wails3 task ...` commands remain available. `make appimage` may download
 AppImage packaging tools on first use. `make dmg` requires macOS; signing and
 notarization remain separate steps (see [docs/m9-acceptance.md](docs/m9-acceptance.md)).
+
+### Versioning
+
+`VERSION` is the single authoritative application version. After editing it, run
+`make sync-version` and review the generated changes. Do not manually edit
+generated version fields or `frontend/src/generated/version.ts`. The script
+currently accepts numeric three-part versions such as `0.1.0` and derives
+format-specific values such as the four-part MSIX version.
+
+`sync-version` is deliberately **not** a build dependency because it rewrites
+tracked files. The read-only `check-version` target is a prerequisite of `make
+dev`, `make build`, `make package`, `make appimage`, `make dmg`, and `make check`,
+so stale metadata stops those commands without modifying the working tree.
+After all checks pass, the release tag is `v$(cat VERSION)`.
 
 Tests and Firefox acceptance use the synthetic `testdata/bookmarks-sample.json`;
 no personal bookmarks file is required. `FBM_EXAMPLE_PATH` can select another

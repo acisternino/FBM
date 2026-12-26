@@ -1,6 +1,8 @@
 # This file contains the configuration for this project.
-# When you update `info` or `fileAssociations`, run `wails3 task common:update:build-assets` to update the assets.
-# Note that this will overwrite any changes you have made to the assets.
+# When you update `info` (except version) or `fileAssociations`, run
+# `wails3 task common:update:build-assets` to update the assets.
+# The application version is synchronized from the root `VERSION` file by
+# `make sync-version`. Asset generation overwrites manual changes to the assets.
 version: '3'
 
 # This information is used to generate the build assets.

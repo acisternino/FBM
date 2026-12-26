@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import App from "../App";
+import { APP_VERSION } from "../generated/version";
 import { createFakeFileProvider } from "../platform/fake";
 import {
   cloneJson,
@@ -358,7 +359,7 @@ describe("Milestone 3 application shell", () => {
     const dialog = screen.getByTestId("about-dialog");
     expect(dialog).toBeInTheDocument();
     expect(dialog).toHaveTextContent("FBM");
-    expect(dialog).toHaveTextContent("Version 0.1.0");
+    expect(dialog).toHaveTextContent(`Version ${APP_VERSION}`);
     expect(dialog).toHaveTextContent("MIT License");
     expect(document.activeElement).toBe(screen.getByTestId("about-ok"));
     await user.keyboard("{Tab}");

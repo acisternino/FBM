@@ -1,5 +1,6 @@
 import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useAppStore, useAppStoreApi } from "./AppStoreContext";
+import { APP_VERSION } from "../generated/version";
 
 export function AboutDialog() {
   const store = useAppStoreApi();
@@ -52,7 +53,7 @@ export function AboutDialog() {
         tabIndex={-1}
       >
         <h2 id="about-title">FBM</h2>
-        <p className="about-version">Version 0.1.0</p>
+        <p className="about-version">Version {APP_VERSION}</p>
         <p className="about-description">
           Editor for Firefox Places bookmarks-backup JSON files.
         </p>

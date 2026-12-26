@@ -50,6 +50,13 @@ are in `docs/milestones.md`.
   `wails3 task test`, `wails3 task test:e2e`, `wails3 task test:firefox`, and
   `wails3 task typecheck`. `make check` runs typecheck, Go/Vitest tests, and
   Chromium Playwright tests; Firefox acceptance remains explicit.
+- `VERSION` is the single authoritative application version. After editing it,
+  run `make sync-version` and review the generated changes; do not manually edit
+  generated version fields or `frontend/src/generated/version.ts`.
+  `check-version` is read-only and a prerequisite of `dev`, `build`, `package`,
+  `appimage`, `dmg`, and `check`. Do not make `sync-version` a build dependency
+  because it rewrites tracked files. The script currently accepts numeric
+  three-part versions.
 - Packaging shortcuts: `make appimage` (Linux only; may download AppImage
   tooling) and `make dmg` (macOS only; signing/notarization remain separate).
   Both delegate to the existing Wails packaging tasks.
