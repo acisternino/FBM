@@ -1,6 +1,6 @@
 # Implementation change plan — Preferences
 
-Status: **ready for review and hand-off to an implementation subagent**. No code has been written for this feature yet.
+Status: **implemented 2026-12-26**. Implementation followed this plan end-to-end; implementation-level clarifications: Go `SavePreferences` rejects invalid UTF-8 only (semantic JSON validation remains in the frontend), malformed/non-object preferences JSON returns defaults + warning, save-conflict resolution retains the prepared save format, and App bootstrap now waits for preference loading before rendering the shell.
 Repository: `/home/andrea/Development/private/fbm` (Wails v3 + Go shell + React/TypeScript frontend).
 
 ## 1. Goal

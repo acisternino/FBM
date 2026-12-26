@@ -20,7 +20,7 @@ Script: `frontend/scripts/m9-firefox-acceptance.mjs`. Environment overrides:
 `--keep` retains the generated outputs and disposable profiles under a temp
 directory for inspection; by default the temp directory is removed.
 
-The script reads the real example fixture **read-only** and generates five
+The script reads the real example fixture **read-only** and generates six
 representative saved outputs through the actual fbm schema/model/save pipeline
 (`loadPlacesBackup`, `editNode`, `moveNodes`, `copyNodes`, `sortFolder`,
 `applyRepair`/`applyRawFieldEdit`, `projectToDocument`, `prepareSave`):
@@ -38,6 +38,10 @@ representative saved outputs through the actual fbm schema/model/save pipeline
 5. **repaired-document** — damages a real document (missing guid/id, typeCode
    mismatch, invalid URI/tags, missing built-in root marker), repairs it with
    explicit repair offers plus a targeted URI edit, projects it, and saves it.
+6. **linearized** — edits a real bookmark (Unicode title, `&` URI query, tags)
+   and saves with the Preferences **Linearized (single line)** format through
+   `prepareSave(editor.state, "linearized")`; asserts compact single-line JSON
+   with a trailing newline and no interior newline before restoring in Firefox.
 
 Each output is restored into a **fresh disposable headless Firefox profile**
 using Marionette chrome APIs (`MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1`):
@@ -49,8 +53,9 @@ BookmarkJSONUtils.exportToFile(exportedPath, { compress: false })
 
 The script then verifies the Firefox-exported tree (node count, built-in roots,
 edited values/tags, moved parent, copied folder/rewritten place URI, exact
-sorted child order with separators fixed, repaired identity/type/root marker)
-and also re-runs fbm's load pipeline over the Firefox export.
+sorted child order with separators fixed, repaired identity/type/root marker,
+linearized saved content) and also re-runs fbm's load pipeline over the Firefox
+export.
 
 ### Results (Firefox 162.0.2)
 
@@ -61,11 +66,13 @@ and also re-runs fbm's load pipeline over the Firefox export.
 | copy-with-rewritten-place-ref | 2,429,698 | 4,716 | 5,195 | PASS |
 | sort-sections | 2,427,712 | 4,712 | 5,190 | PASS |
 | repaired-document | 2,427,738 | 4,712 | 5,190 | PASS |
+| linearized | 1,311,484 | 4,712 | 5,190 | PASS |
 
 Notes:
 
 - All fbm-saved inputs pass fbm validation with zero errors and are accepted by
-  Firefox's real importer; the example fixture is never modified (SHA-256
+  Firefox's real importer, including the linearized single-line output (about
+  half the byte size of the indented outputs); the example fixture is never modified (SHA-256
   `ab3b48b5d483782256b9a8a8fd91324fb9cb9b849a5c7ddb10c8403292ebed19`).
 - Known Firefox quirk observed: after `replace: true` restore in a fresh
   profile, Firefox's own `exportToFile` updates built-in root `dateAdded` to the
@@ -194,9 +201,11 @@ Run on real **Linux (GTK4 + WebKitGTK 6.0)**, **Windows 10/11 (WebView2)** and
       compressed-backup message and leaves the previous document intact.
 - [ ] Open invalid object → repair mode; non-object/truncated/duplicate-key/unsafe
       integer input shows clear error and keeps previous document.
-- [ ] Edit title/URI/tags, Save: 2-space indented UTF-8, original untouched until
-      success, one timestamped `.backup-<UTC timestamp>` created next to first
-      overwrite per target, second Save creates no extra backup.
+- [ ] Edit title/URI/tags, Save: chosen format UTF-8 (default 2-space indented;
+      optional linearized single line with trailing newline via Preferences),
+      original untouched until success, one timestamped `.backup-<UTC timestamp>`
+      created next to first overwrite per target, second Save creates no extra
+      backup.
 - [ ] Save As to new path writes even when clean, updates title/file path and
       dirty marker, no backup for new target, resets backup flag for next Save.
 - [ ] Save As to existing path prompts overwrite, creates backup, writes clean.
@@ -207,10 +216,34 @@ Run on real **Linux (GTK4 + WebKitGTK 6.0)**, **Windows 10/11 (WebView2)** and
 - [ ] Title-bar `●` and status-bar `● Modified` track dirty/undo/saved revision.
 - [ ] About dialog, menus, toolbar disabled states, status counts/messages,
       validation badge/panel, repair mode actions/undo/redo all work.
+- [ ] File → Preferences… and `Ctrl/Cmd+,` open the modal Preferences dialog
+      with stacked Appearance and File saving group boxes (no tabs); toolbar is
+      unchanged; Esc/backdrop/Close/focus trap/focus restore work; the reserved
+      theme preference has no UI control.
+- [ ] UI font-size presets Small 12 / Compact 13 / Default 14 / Large 16 /
+      Extra large 18 px apply live to typography and tree virtualization row
+      height (12/13/14/16/18 → 22/24/26/30/33 px), persist across restart, and
+      look correct (no clipped text/dialogs/status) at 900×560 and 1200×760 in
+      light and dark themes. Preferences load before the shell renders (no
+      font-size flash).
+- [ ] Save format Indented (default) and Linearized (single line) apply to the
+      next Save/Save As only; changing it does not rewrite or mark the current
+      document modified; clean same-path Save remains a no-op; Save As status is
+      format-aware (`Saved 2-space indented copy to …` / `Saved linearized copy
+      to …`); linearized output is single-line + trailing newline and restores
+      in Firefox.
+- [ ] Preferences persist atomically at the OS config path (Linux
+      `${XDG_CONFIG_HOME:-~/.config}/fbm/preferences.json`, macOS
+      `~/Library/Application Support/fbm/preferences.json`, Windows
+      `%AppData%\fbm\preferences.json`; file mode 0600 where supported); missing
+      file uses defaults silently, malformed/unreadable file falls back to
+      defaults with the non-blocking warning `Preferences could not be read; using
+      defaults.`, and an unwritable config path keeps the session value while
+      showing inline + status errors that clear on the next successful save.
 
 ### Keyboard and editors
-- [ ] Platform primary modifier (Ctrl vs Cmd) for Open/Save/Save As/Cut/Copy/Paste/
-      Undo/Redo/Select All; Ctrl+Y redo on Win/Linux.
+- [ ] Platform primary modifier (Ctrl vs Cmd) for Open/Save/Save As/Preferences/
+      Cut/Copy/Paste/Undo/Redo/Select All; Ctrl+Y redo on Win/Linux.
 - [ ] Ctrl/Cmd+X/C/V dimming, stale-cut clearing, paste cursor targeting,
       auto-expanded destination/selection and undo/redo restoration.
 - [ ] F2/inspector editing, Enter/blur commit, Esc revert, inline errors block
