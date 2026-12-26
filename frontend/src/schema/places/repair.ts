@@ -282,7 +282,7 @@ export function applyRepair(
  * Targeted repair-mode field edit: sets/deletes title, uri or tags on one raw
  * occurrence. The edit is not trusted—validation runs afterward.
  */
-function isLockedOccurrence(raw: RawDocument, occurrence: RawOccurrence): boolean {
+export function isRawOccurrenceLocked(raw: RawDocument, occurrence: RawOccurrence): boolean {
   if (occurrence.occId === raw.rootOccId) return true;
   const object = occurrence.object;
   if (typeof object.guid === "string" && isBuiltinGuid(object.guid)) return true;
@@ -309,7 +309,7 @@ export function applyRawFieldEdit(
   if (field !== "title" && field !== "uri" && field !== "tags") {
     throw new Error(`Field "${String(field)}" is not a targeted repair field.`);
   }
-  if (isLockedOccurrence(raw, occurrence)) {
+  if (isRawOccurrenceLocked(raw, occurrence)) {
     throw new Error("This node is read-only (built-in/locked root node).");
   }
   const kind = getKindFromObject(occurrence.object);

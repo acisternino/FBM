@@ -148,9 +148,11 @@ describe("Milestone 3 application shell", () => {
     expect(screen.getByTestId("tree-row-left-aaaaaaaaaaaa")).toHaveAttribute("data-cursor", "true");
     expect(screen.getByTestId("status-selection")).toHaveTextContent("Left: 1 selected");
     expect(screen.getByTestId("inspector-title")).toHaveValue("Zebra");
-    expect(screen.getByTestId("inspector-title")).toHaveAttribute("readonly");
+    expect(screen.getByTestId("inspector-title")).not.toHaveAttribute("readonly");
     expect(screen.getByTestId("inspector-uri")).toHaveValue("https://example.com/zebra");
-    expect(screen.getByTestId("inspector-tags")).toHaveValue("work,alpha");
+    expect(screen.getByTestId("inspector-tags")).toHaveValue("");
+    expect(screen.getByTestId("inspector-tags-chip-alpha")).toHaveTextContent("alpha");
+    expect(screen.getByTestId("inspector-tags-chip-work")).toHaveTextContent("work");
     expect(within(left).getByTestId("tree-row-left-menu________")).not.toHaveAttribute(
       "data-selected",
       "true",
@@ -514,6 +516,177 @@ describe("Milestone 3 application shell", () => {
     const leafRow = screen.getByTestId("tree-row-left-aaaaaaaaaaaa");
     expect(fireEvent.contextMenu(leafRow, { clientX: 50, clientY: 60 })).toBe(false);
     expect(screen.queryByTestId("context-menu")).not.toBeInTheDocument();
+  });
+
+  it("edits title/uri/tags with chip editor, inline validation, warnings, revert and undo", async () => {
+    const user = userEvent.setup();
+    await openRichApp(user);
+    expandLeft(user, "menu________");
+    selectRow("left", "aaaaaaaaaaaa");
+
+    const title = screen.getByTestId("inspector-title");
+    expect(title).not.toHaveAttribute("readonly");
+    await user.clear(title);
+    await user.type(title, "Draft");
+    expect(title).toHaveValue("Draft");
+    await user.keyboard("{Escape}");
+    expect(title).toHaveValue("Zebra");
+    expect(screen.queryByTestId("dirty-marker")).not.toBeInTheDocument();
+
+    await user.clear(title);
+    await user.type(title, "New Zebra");
+    await user.keyboard("{Enter}");
+    expect(screen.getByTestId("status-message")).toHaveTextContent("Updated title");
+    expect(title).toHaveValue("New Zebra");
+    expect(screen.getByTestId("dirty-marker")).toBeInTheDocument();
+
+    // Move focus out of the input before global undo shortcuts are available.
+    await user.click(screen.getByTestId("tree-row-left-aaaaaaaaaaaa"));
+    await user.keyboard("{Control>}z{/Control}");
+    expect(screen.getByTestId("status-message")).toHaveTextContent("Undo: Edit title");
+    expect(screen.getByTestId("inspector-title")).toHaveValue("Zebra");
+    expect(screen.queryByTestId("dirty-marker")).not.toBeInTheDocument();
+
+    const uri = screen.getByTestId("inspector-uri");
+    await user.clear(uri);
+    await user.type(uri, "not a uri");
+    expect(screen.getByTestId("inspector-uri-error")).toHaveTextContent(/scheme|whitespace/i);
+    expect(screen.getByTestId("toolbar-save-as")).toBeDisabled();
+    await user.keyboard("{Enter}");
+    expect(screen.getByTestId("status-message")).not.toHaveTextContent("Updated uri");
+    await user.keyboard("{Escape}");
+    expect(uri).toHaveValue("https://example.com/zebra");
+    expect(screen.queryByTestId("inspector-uri-error")).not.toBeInTheDocument();
+    expect(screen.getByTestId("toolbar-save-as")).toBeEnabled();
+
+    await user.clear(uri);
+    await user.type(uri, "ftp://example.com/file");
+    expect(screen.getByTestId("inspector-uri-warning")).toHaveTextContent(/uncommon/i);
+    await user.keyboard("{Enter}");
+    expect(screen.getByTestId("status-message")).toHaveTextContent("Updated uri");
+    expect(screen.getByTestId("status-message")).toHaveTextContent(/warning/i);
+
+    const tagsInput = screen.getByTestId("inspector-tags");
+    expect(tagsInput).toHaveValue("");
+    await user.type(tagsInput, "zeta");
+    await user.keyboard("{Enter}");
+    expect(screen.getByTestId("inspector-tags-chip-zeta")).toHaveTextContent("zeta");
+    await user.type(tagsInput, " beta");
+    await user.keyboard(",");
+    expect(screen.getByTestId("inspector-tags-chip-beta")).toBeInTheDocument();
+    await user.keyboard("{Enter}");
+    const chipOrder = Array.from(
+      screen.getByTestId("inspector-tags-chips").querySelectorAll(".tag-chip"),
+    ).map((chip) => chip.getAttribute("data-testid"));
+    expect(chipOrder).toEqual([
+      "inspector-tags-chip-alpha",
+      "inspector-tags-chip-beta",
+      "inspector-tags-chip-work",
+      "inspector-tags-chip-zeta",
+    ]);
+
+    await user.type(tagsInput, "alpha");
+    await user.keyboard("{Enter}");
+    expect(screen.getByTestId("inspector-tags-error")).toHaveTextContent(/duplicate/i);
+    await user.keyboard("{Escape}");
+    expect(tagsInput).toHaveValue("");
+    expect(screen.queryByTestId("inspector-tags-error")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Remove tag work" }));
+    expect(screen.queryByTestId("inspector-tags-chip-work")).not.toBeInTheDocument();
+
+    await user.click(tagsInput);
+    await user.keyboard("{Backspace}");
+    expect(screen.queryByTestId("inspector-tags-chip-zeta")).not.toBeInTheDocument();
+    await user.keyboard("{Enter}");
+    expect(screen.queryByTestId("inspector-tags-chip-zeta")).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId("tree-row-left-aaaaaaaaaaaa"));
+    await user.keyboard("{Control>}z{/Control}");
+    expect(screen.getByTestId("inspector-tags-chip-zeta")).toBeInTheDocument();
+
+    for (const tag of ["alpha", "beta", "work", "zeta"]) {
+      await user.click(screen.getByRole("button", { name: `Remove tag ${tag}` }));
+    }
+    expect(screen.getByTestId("inspector-tags-chips")).toHaveTextContent("No tags");
+  });
+
+  it("repairs raw occurrences with targeted edits, explicit offers and repair undo/redo", async () => {
+    const doc = cloneJson(createValidPlacesDoc()) as Record<string, unknown>;
+    const menu = findChild(doc, "menu________")!;
+    const bm = (menu.children as Record<string, unknown>[])[0];
+    delete bm.guid;
+    delete bm.id;
+    bm.uri = "not a uri";
+    bm.tags = "a,,b";
+    const user = userEvent.setup();
+    render(<App provider={createFakeFileProvider({ sampleContent: JSON.stringify(doc) })} />);
+    await user.click(screen.getByTestId("toolbar-open"));
+    await waitFor(() =>
+      expect(screen.getByTestId("status-message")).toHaveTextContent(/repair mode/i),
+    );
+
+    expect(screen.getByTestId("repair-panel")).toBeInTheDocument();
+    expect(screen.getByTestId("repair-heading")).toHaveTextContent(/Repair mode — \d+ errors/);
+    const issues = screen.getByTestId("repair-issues");
+    expect(issues).toHaveTextContent("missing-guid");
+    expect(issues).toHaveTextContent("missing-id");
+    expect(issues).toHaveTextContent("invalid-uri");
+    expect(issues).toHaveTextContent("invalid-tags");
+    expect(screen.getByTestId("toolbar-save-as")).toBeDisabled();
+    expect(screen.getByTestId("repair-inspector")).toBeInTheDocument();
+    expect(screen.getByTestId("repair-occurrence-path")).toBeInTheDocument();
+
+    // Occurrence tree expand/collapse.
+    expect(screen.getAllByRole("treeitem")).toHaveLength(9);
+    const rootRow = screen.getByTestId("repair-occurrence-occ-0");
+    await user.click(within(rootRow).getByRole("button"));
+    expect(screen.getAllByRole("treeitem")).toHaveLength(1);
+    await user.click(within(rootRow).getByRole("button"));
+    expect(screen.getAllByRole("treeitem")).toHaveLength(9);
+
+    // Targeted raw URI edit with inline validation.
+    const repairUri = screen.getByTestId("repair-uri");
+    expect(repairUri).toHaveValue("not a uri");
+    expect(screen.getByTestId("repair-uri-error")).toBeInTheDocument();
+    await user.clear(repairUri);
+    await user.type(repairUri, "https://fixed.example/");
+    expect(screen.queryByTestId("repair-uri-error")).not.toBeInTheDocument();
+    await user.keyboard("{Enter}");
+    expect(screen.getByTestId("status-message")).toHaveTextContent("Updated uri");
+    expect(screen.getByTestId("repair-issues")).not.toHaveTextContent("invalid-uri");
+
+    // Explicit repair offer + repair-mode undo/redo via keyboard shortcuts.
+    await user.click(screen.getByRole("button", { name: /Apply repair:.*guid/i }));
+    expect(screen.getByTestId("repair-issues")).not.toHaveTextContent("missing-guid");
+    await user.keyboard("{Control>}z{/Control}");
+    expect(screen.getByTestId("status-message")).toHaveTextContent(/^Undo:/);
+    expect(screen.getByTestId("repair-issues")).toHaveTextContent("missing-guid");
+    await user.keyboard("{Control>}{Shift>}z{/Shift}{/Control}");
+    expect(screen.getByTestId("status-message")).toHaveTextContent(/^Redo:/);
+    expect(screen.getByTestId("repair-issues")).not.toHaveTextContent("missing-guid");
+
+    await user.click(screen.getByRole("button", { name: /Apply repair: Canonicalize tags/i }));
+    expect(screen.getByTestId("repair-issues")).not.toHaveTextContent("invalid-tags");
+
+    await user.click(screen.getByRole("button", { name: /Apply repair:.*id/i }));
+    await waitFor(() =>
+      expect(screen.queryByTestId("repair-panel")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByTestId("pane-left")).toBeInTheDocument();
+    expect(screen.getByTestId("status-message")).toHaveTextContent(/Repair complete/i);
+    expect(screen.queryByTestId("repair-status")).not.toBeInTheDocument();
+    expect(screen.getByTestId("status-counts")).toHaveTextContent("9 nodes");
+
+    expandLeft(user, "menu________");
+    const bookmarkRow = within(screen.getByTestId("pane-left"))
+      .getByText("Menu bookmark")
+      .closest(".tree-row") as HTMLElement;
+    fireEvent.pointerDown(bookmarkRow, { button: 0, pointerId: 1 });
+    fireEvent.pointerUp(bookmarkRow, { button: 0, pointerId: 1 });
+    expect(screen.getByTestId("inspector-uri")).toHaveValue("https://fixed.example/");
+    expect(screen.getByTestId("inspector-tags-chip-a")).toHaveTextContent("a");
+    expect(screen.getByTestId("inspector-tags-chip-b")).toHaveTextContent("b");
   });
 
   it("bundles light/dark theme tokens locally", () => {

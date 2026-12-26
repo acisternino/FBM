@@ -17,22 +17,27 @@ import {
   isCompressedBackupPath,
   parseRaw,
   RawParseError,
+  type OccId,
   type RawDocument,
 } from "./raw";
 import { validateRaw } from "./validate";
 import { formatPrescanFindings, prescanJson, type PrescanResult } from "./prescan";
 import { maxNumericIdFromRaw } from "./identity";
 import {
+  compareCodePoints,
   getFieldDescriptors,
+  isPlaceUri,
   KNOWN_FIELD_SET,
+  parseTagCsv,
   type FieldDescriptor,
 } from "./fields";
+import { isRawOccurrenceLocked } from "./repair";
 
 export { parseRaw, getOccurrence } from "./raw";
 export type { OccId, RawChildSlot, RawDocument, RawOccurrence } from "./raw";
 export { validateRaw } from "./validate";
 export { prescanJson, formatPrescanFindings } from "./prescan";
-export { applyRepair, applyRawFieldEdit } from "./repair";
+export { applyRepair, applyRawFieldEdit, isRawOccurrenceLocked } from "./repair";
 export {
   buildNormalizedCandidate,
   serializeCandidate,
@@ -59,6 +64,8 @@ export {
   validateFieldEdit,
   canonicalizeTagList,
   parseTagCsv,
+  compareCodePoints,
+  isPlaceUri,
   isValidUri,
   isValidGuid,
   withRawField,
@@ -312,11 +319,13 @@ export function loadPlacesBackup(text: string, meta: ProjectionMeta = {}): LoadP
 export interface InspectorNodeView {
   kindLabel: string;
   isBuiltinRoot: boolean;
+  isReadOnly: boolean;
   titleLabel: string;
   titleValue: string;
   titleNote?: string;
-  uri?: { value: string; note?: string };
-  tags?: { value: string };
+  titleEditable: boolean;
+  uri?: { value: string; note?: string; editable: boolean };
+  tags?: { value: string; editable: boolean };
   added: { local: string; raw: string };
   modified: { local: string; raw: string };
   showRoot: boolean;
@@ -343,13 +352,17 @@ function inspectorKindLabel(kind: Kind): string {
 }
 
 /** Adapter projection of Places-specific inspection fields for the shell UI. */
-export function describeNodeForInspector(node: DocNode): InspectorNodeView {
+export function describeNodeForInspector(
+  node: DocNode,
+  options: { isReadOnly?: boolean } = {},
+): InspectorNodeView {
   const raw = node.raw;
   const descriptors: FieldDescriptor[] = getFieldDescriptors(node.kind, raw);
   const titleDescriptor = descriptors.find((d) => d.key === "title");
   const uriDescriptor = descriptors.find((d) => d.key === "uri");
   const friendly = friendlyLabelForMarker(raw.root);
   const isBuiltinRoot = isBuiltinRootObject(raw);
+  const isReadOnly = options.isReadOnly ?? false;
   const displayName = getDisplayName(node);
   const titleValue =
     isBuiltinRoot && friendly !== undefined
@@ -364,26 +377,43 @@ export function describeNodeForInspector(node: DocNode): InspectorNodeView {
   for (const key of Object.keys(raw)) {
     if (!KNOWN_FIELD_SET.has(key)) extras.push({ key, value: raw[key] });
   }
+  const titleEditable =
+    !isReadOnly &&
+    !isBuiltinRoot &&
+    (node.kind === "bookmark" || node.kind === "folder");
+  const uriValue = typeof raw.uri === "string" ? raw.uri : "";
+  const uriEditable = !isReadOnly && node.kind === "bookmark";
+  const tagsEditable = !isReadOnly && node.kind === "bookmark";
   return {
     kindLabel: inspectorKindLabel(node.kind),
     isBuiltinRoot,
+    isReadOnly,
     titleLabel: titleDescriptor?.label ?? "Title",
     titleValue,
     titleNote:
-      titleDescriptor?.note ??
-      (node.kind === "separator"
-        ? "Separator titles are read-only and must be empty."
-        : undefined),
+      isReadOnly && titleEditable === false && !isBuiltinRoot && node.kind !== "separator"
+        ? "This node is read-only."
+        : node.kind === "opaque"
+          ? "Opaque node fields are read-only."
+          : (titleDescriptor?.note ??
+            (node.kind === "separator"
+              ? "Separator titles are read-only and must be empty."
+              : undefined)),
+    titleEditable,
     uri:
       node.kind === "bookmark"
         ? {
-            value: typeof raw.uri === "string" ? raw.uri : "",
-            note: uriDescriptor?.note,
+            value: uriValue,
+            note:
+              isPlaceUri(uriValue)
+                ? "Advanced Firefox query syntax"
+                : uriDescriptor?.note,
+            editable: uriEditable,
           }
         : undefined,
     tags:
       node.kind === "bookmark"
-        ? { value: typeof raw.tags === "string" ? raw.tags : "" }
+        ? { value: typeof raw.tags === "string" ? raw.tags : "", editable: tagsEditable }
         : undefined,
     added: formatMicros(raw.dateAdded),
     modified: formatMicros(raw.lastModified),
@@ -397,4 +427,186 @@ export function describeNodeForInspector(node: DocNode): InspectorNodeView {
     },
     extras,
   };
+}
+
+
+/** Sorted unique tag vocabulary collected across bookmark nodes. */
+export function collectDocumentTagVocabulary(doc: DocumentState): string[] {
+  const tags = new Set<string>();
+  for (const node of Object.values(doc.nodes)) {
+    if (node.kind !== "bookmark") continue;
+    const rawTags = node.raw.tags;
+    if (typeof rawTags !== "string") continue;
+    for (const tag of parseTagCsv(rawTags).tags) tags.add(tag);
+  }
+  return Array.from(tags).sort(compareCodePoints);
+}
+
+export function collectRawTagVocabulary(raw: RawDocument): string[] {
+  const tags = new Set<string>();
+  for (const occId of raw.order) {
+    const rawTags = raw.occurrences[occId].object.tags;
+    if (typeof rawTags !== "string") continue;
+    for (const tag of parseTagCsv(rawTags).tags) tags.add(tag);
+  }
+  return Array.from(tags).sort(compareCodePoints);
+}
+
+export interface RawOccurrenceInspectorView {
+  occId: OccId;
+  parentOccId: OccId | null;
+  depth: number;
+  path: string;
+  kind: Kind;
+  kindLabel: string;
+  label: string;
+  isRoot: boolean;
+  isBuiltinRoot: boolean;
+  isReadOnly: boolean;
+  titleLabel: string;
+  titleValue: string;
+  titleNote?: string;
+  titleEditable: boolean;
+  uri?: { value: string; note?: string; editable: boolean };
+  tags?: { value: string; editable: boolean };
+  added: { local: string; raw: string };
+  modified: { local: string; raw: string };
+  showRoot: boolean;
+  rootLabel?: string;
+  advanced: { guid: string; id: string; index: string };
+  extras: Array<{ key: string; value: unknown }>;
+  childSlots: Array<{
+    slot: number;
+    occId: OccId | null;
+    path: string;
+    issue?: string;
+  }>;
+  childrenIssue?: string;
+}
+
+/** Adapter projection for raw-occurrence inspection in repair mode. */
+export function describeRawOccurrenceForInspector(
+  raw: RawDocument,
+  occId: OccId,
+): RawOccurrenceInspectorView | null {
+  const occ = raw.occurrences[occId];
+  if (!occ) return null;
+  const object = occ.object;
+  const kind = getKindFromObject(object);
+  const kindLabel = inspectorKindLabel(kind);
+  const isRoot = occId === raw.rootOccId;
+  const isBuiltinRoot = isBuiltinRootObject(object);
+  const isReadOnly = isRawOccurrenceLocked(raw, occ);
+  const friendly = friendlyLabelForMarker(object.root);
+  const titleRawValid = typeof object.title === "string";
+  const titleValue =
+    isBuiltinRoot && friendly !== undefined
+      ? friendly
+      : titleRawValid
+        ? (object.title as string)
+        : "";
+  const label =
+    friendly ??
+    (kind === "separator"
+      ? "Separator"
+      : titleRawValid && (object.title as string).length > 0
+        ? (object.title as string)
+        : kind === "opaque"
+          ? "Unknown (opaque)"
+          : "(untitled)");
+  const titleEditable =
+    !isReadOnly && !isBuiltinRoot && (kind === "bookmark" || kind === "folder");
+  const titleNote = isBuiltinRoot
+    ? `Friendly label: ${friendly ?? "Built-in root"} (stored title is untouched)`
+    : kind === "separator"
+      ? "Separator titles are read-only and must be empty."
+      : isReadOnly
+        ? "This occurrence is read-only."
+        : !hasOwn(object, "title")
+          ? "Title is missing; enter a string title."
+          : !titleRawValid
+            ? "Current title is not a string; enter a corrected title."
+            : undefined;
+  const uriString = typeof object.uri === "string" ? object.uri : "";
+  const uriEditable = !isReadOnly && kind === "bookmark";
+  const tagsEditable = !isReadOnly && kind === "bookmark";
+  const extras: Array<{ key: string; value: unknown }> = [];
+  if (kind === "bookmark" && hasOwn(object, "iconUri")) {
+    extras.push({ key: "iconUri", value: object.iconUri });
+  }
+  for (const key of Object.keys(object)) {
+    if (!KNOWN_FIELD_SET.has(key)) extras.push({ key, value: object[key] });
+  }
+  return {
+    occId: occ.occId,
+    parentOccId: occ.parentOccId,
+    depth: occ.depth,
+    path: occ.path,
+    kind,
+    kindLabel,
+    label,
+    isRoot,
+    isBuiltinRoot,
+    isReadOnly,
+    titleLabel: isBuiltinRoot ? "Built-in root" : "Title",
+    titleValue,
+    titleNote,
+    titleEditable,
+    uri:
+      kind === "bookmark"
+        ? {
+            value: uriString,
+            note: isPlaceUri(uriString)
+              ? "Advanced Firefox query syntax"
+              : !hasOwn(object, "uri")
+                ? "URI is missing; enter a valid URI."
+                : typeof object.uri !== "string"
+                  ? "Current URI is not a string; enter a corrected URI."
+                  : undefined,
+            editable: uriEditable,
+          }
+        : undefined,
+    tags:
+      kind === "bookmark"
+        ? {
+            value: typeof object.tags === "string" ? object.tags : "",
+            editable: tagsEditable,
+          }
+        : undefined,
+    added: formatMicros(object.dateAdded),
+    modified: formatMicros(object.lastModified),
+    showRoot: isBuiltinRoot,
+    rootLabel: isBuiltinRoot ? friendly ?? label : undefined,
+    advanced: {
+      guid: String(object.guid ?? ""),
+      id: String(object.id ?? ""),
+      index: String(object.index ?? ""),
+    },
+    extras,
+    childSlots: occ.children.map((slot) => ({
+      slot: slot.slot,
+      occId: slot.occId,
+      path: slot.path,
+      issue: slot.issue,
+    })),
+    childrenIssue: occ.childrenIssue,
+  };
+}
+
+export function getRawOccurrenceRootId(raw: RawDocument): OccId {
+  return raw.rootOccId;
+}
+
+export function getRawOccurrenceOrder(raw: RawDocument): OccId[] {
+  return [...raw.order];
+}
+
+export function getRawOccurrenceFieldValue(
+  raw: RawDocument,
+  occId: OccId,
+  field: "title" | "uri" | "tags",
+): unknown {
+  const occ = raw.occurrences[occId];
+  if (!occ) return undefined;
+  return hasOwn(occ.object, field) ? occ.object[field] : undefined;
 }

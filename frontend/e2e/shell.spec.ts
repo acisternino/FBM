@@ -59,7 +59,7 @@ test("Milestone 3 shell: open, tree selection, keyboard, inspector, Save As, Abo
   );
   await expect(page.getByTestId("status-selection")).toContainText("Left: 1 selected");
   await expect(page.getByTestId("inspector-title")).toHaveValue("Mozilla Firefox");
-  await expect(page.getByTestId("inspector-title")).toHaveAttribute("readonly", "");
+  await expect(page.getByTestId("inspector-title")).not.toHaveAttribute("readonly", "");
 
   // Shift-click extends a range over visible rows.
   await page.getByTestId("tree-row-left-sep_________").click({ modifiers: ["Shift"] });

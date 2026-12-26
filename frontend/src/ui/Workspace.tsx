@@ -3,31 +3,7 @@ import { useAppStore } from "./AppStoreContext";
 import { Inspector } from "./Inspector";
 import { Pane } from "./Pane";
 import { Splitter } from "./Splitter";
-
-function RepairPlaceholder() {
-  const repair = useAppStore((s) => s.repair);
-  if (!repair) return null;
-  const errors = repair.validation.errors;
-  return (
-    <div className="repair-placeholder" data-testid="repair-placeholder">
-      <h2>
-        Repair mode — {errors.length} error{errors.length === 1 ? "" : "s"}
-      </h2>
-      <p className="repair-note">
-        The document opened in repair mode. Nothing has been rewritten; fix the issues below
-        with explicit repairs before saving.
-      </p>
-      <ul className="repair-issue-list">
-        {errors.map((issue) => (
-          <li key={issue.id}>
-            <code>{issue.code}</code> {issue.message}
-            <span className="mono"> {issue.path || "/"}</span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
+import { RepairPanel } from "./RepairPanel";
 
 export function Workspace() {
   const splitRatio = useAppStore((s) => s.splitRatio);
@@ -43,7 +19,7 @@ export function Workspace() {
     <main className="workspace" data-testid="workspace">
       <div className="panes-area" data-testid="panes-area" style={style}>
         {repair && !hasDoc ? (
-          <RepairPlaceholder />
+          <RepairPanel />
         ) : (
           <>
             <Pane paneId="left" />

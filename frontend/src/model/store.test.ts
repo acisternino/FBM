@@ -1131,3 +1131,294 @@ describe("Milestone 6 context menu and folder sorting store actions", () => {
     expect(store.getState().contextMenu).toBeNull();
   });
 });
+
+describe("Milestone 7 editing and repair store actions", () => {
+  async function openRichEditStore() {
+    const provider = createFakeFileProvider({
+      sampleContent: JSON.stringify(createRichPlacesDoc()),
+    });
+    const store = createAppStore(provider);
+    await store.getState().openFile();
+    store.getState().toggleExpanded("left", "menu________");
+    return store;
+  }
+
+  it("edits title/uri/tags with timestamps, history, undo/redo and no-op handling", async () => {
+    const store = await openRichEditStore();
+    store.getState().selectRow("left", "aaaaaaaaaaaa");
+    const initialDoc = store.getState().history!.present;
+    expect(initialDoc.nodes["aaaaaaaaaaaa"].raw.tags).toBe("work,alpha");
+
+    const titleResult = store.getState().editNodeField(
+      "aaaaaaaaaaaa",
+      "title",
+      "  New Title  ",
+    );
+    expect(titleResult).toMatchObject({ ok: true, changed: true });
+    let state = store.getState();
+    let doc = state.history!.present;
+    // Title is never trimmed.
+    expect(doc.nodes["aaaaaaaaaaaa"].raw.title).toBe("  New Title  ");
+    expect(doc.nodes["aaaaaaaaaaaa"].raw.lastModified).toBeGreaterThan(1000);
+    expect(doc.nodes["menu________"].raw.lastModified).toBeGreaterThan(1000);
+    expect(state.history!.past).toHaveLength(1);
+    expect(state.history!.past[0].label).toBe("Edit title");
+    expect(state.status?.text).toBe("Updated title");
+    expect(isAppDirty(state)).toBe(true);
+    expect(state.view.panes.left.selection).toEqual(["aaaaaaaaaaaa"]);
+
+    const uriResult = store.getState().editNodeField(
+      "aaaaaaaaaaaa",
+      "uri",
+      "https://example.org/changed",
+    );
+    expect(uriResult).toMatchObject({ ok: true, changed: true });
+    expect(store.getState().history!.past[1].label).toBe("Edit URI");
+    expect(store.getState().history!.present.nodes["aaaaaaaaaaaa"].raw.uri).toBe(
+      "https://example.org/changed",
+    );
+
+    const tagsResult = store.getState().editNodeField("aaaaaaaaaaaa", "tags", [
+      "zeta",
+      "alpha",
+    ]);
+    expect(tagsResult).toMatchObject({ ok: true, changed: true });
+    expect(store.getState().history!.past[2].label).toBe("Edit tags");
+    expect(store.getState().history!.present.nodes["aaaaaaaaaaaa"].raw.tags).toBe(
+      "alpha,zeta",
+    );
+
+    // Committing identical values is a no-op: no history/timestamps change.
+    const historyBefore = store.getState().history!;
+    const docBefore = historyBefore.present;
+    const noOp = store.getState().editNodeField(
+      "aaaaaaaaaaaa",
+      "title",
+      "  New Title  ",
+    );
+    expect(noOp).toMatchObject({ ok: true, changed: false, noOp: true });
+    expect(store.getState().history).toBe(historyBefore);
+    expect(store.getState().history!.present).toBe(docBefore);
+
+    // Removing all tags deletes the tags key.
+    expect(
+      store.getState().editNodeField("aaaaaaaaaaaa", "tags", []),
+    ).toMatchObject({ ok: true, changed: true });
+    expect(store.getState().history!.present.nodes["aaaaaaaaaaaa"].raw.tags).toBeUndefined();
+    expect(
+      Object.prototype.hasOwnProperty.call(
+        store.getState().history!.present.nodes["aaaaaaaaaaaa"].raw,
+        "tags",
+      ),
+    ).toBe(false);
+
+    // Undo/redo restores content and selection/cursor to the edit time.
+    store.getState().selectRow("left", "dddddddddddd");
+    store.getState().undo();
+    state = store.getState();
+    expect(state.history!.present.nodes["aaaaaaaaaaaa"].raw.tags).toBe("alpha,zeta");
+    expect(state.view.panes.left.selection).toEqual(["aaaaaaaaaaaa"]);
+    expect(state.view.panes.left.cursorId).toBe("aaaaaaaaaaaa");
+    expect(state.status?.text).toBe("Undo: Edit tags");
+    store.getState().undo();
+    expect(store.getState().history!.present.nodes["aaaaaaaaaaaa"].raw.tags).toBe(
+      "work,alpha",
+    );
+    expect(store.getState().history!.present.nodes["aaaaaaaaaaaa"].raw.uri).toBe(
+      "https://example.org/changed",
+    );
+    store.getState().undo();
+    expect(store.getState().history!.present.nodes["aaaaaaaaaaaa"].raw.uri).toBe(
+      "https://example.com/zebra",
+    );
+    expect(store.getState().history!.present.nodes["aaaaaaaaaaaa"].raw.title).toBe(
+      "  New Title  ",
+    );
+    store.getState().redo();
+    expect(store.getState().history!.present.nodes["aaaaaaaaaaaa"].raw.uri).toBe(
+      "https://example.org/changed",
+    );
+    expect(store.getState().status?.text).toBe("Redo: Edit URI");
+  });
+
+  it("rejects invalid/read-only edits and returns soft warnings", async () => {
+    const store = await openRichEditStore();
+    store.getState().selectRow("left", "aaaaaaaaaaaa");
+    const historyBefore = store.getState().history!;
+    const docBefore = historyBefore.present;
+
+    const badUri = store.getState().editNodeField("aaaaaaaaaaaa", "uri", "not a uri");
+    expect(badUri.ok).toBe(false);
+    expect(badUri.changed).toBe(false);
+    expect(badUri.error).toMatch(/scheme|whitespace/i);
+    expect(store.getState().history).toBe(historyBefore);
+    expect(store.getState().history!.present).toBe(docBefore);
+
+    const badTags = store.getState().editNodeField("aaaaaaaaaaaa", "tags", ["a", "a"]);
+    expect(badTags.ok).toBe(false);
+    expect(badTags.error).toMatch(/duplicate/i);
+    expect(store.getState().history).toBe(historyBefore);
+
+    const locked = store.getState().editNodeField("menu________", "title", "X");
+    expect(locked.ok).toBe(false);
+    expect(locked.error).toMatch(/read-only/i);
+    expect(store.getState().history).toBe(historyBefore);
+
+    const longTitle = "x".repeat(4097);
+    const warnedTitle = store.getState().editNodeField(
+      "aaaaaaaaaaaa",
+      "title",
+      longTitle,
+    );
+    expect(warnedTitle.ok).toBe(true);
+    expect(warnedTitle.changed).toBe(true);
+    expect(warnedTitle.warning).toMatch(/very long/i);
+    expect(store.getState().status?.kind).toBe("warning");
+    expect(store.getState().status?.text).toContain("warning");
+
+    const warnedUri = store.getState().editNodeField(
+      "aaaaaaaaaaaa",
+      "uri",
+      "ftp://example.com/file",
+    );
+    expect(warnedUri.ok).toBe(true);
+    expect(warnedUri.warning).toMatch(/uncommon/i);
+    expect(store.getState().status?.kind).toBe("warning");
+  });
+
+  it("blocks Save As while a pending editor error exists and focuses the field", async () => {
+    const provider = createFakeFileProvider({
+      sampleContent: JSON.stringify(createRichPlacesDoc()),
+    });
+    const store = createAppStore(provider);
+    await store.getState().openFile();
+    store.getState().selectRow("left", "menu________");
+    // Expand menu so the bookmark row is visible/selectable.
+    store.getState().toggleExpanded("left", "menu________");
+    store.getState().selectRow("left", "aaaaaaaaaaaa");
+
+    store.getState().setPendingEditorError({
+      nodeId: "aaaaaaaaaaaa",
+      field: "uri",
+      error: "URI must have a scheme and contain no whitespace.",
+    });
+    await store.getState().saveAsCopy();
+    expect(provider.debug.saved).toHaveLength(0);
+    expect(store.getState().status?.kind).toBe("error");
+    expect(store.getState().status?.text).toMatch(/Save As blocked: fix invalid uri/i);
+    expect(store.getState().focusFieldRequest).toMatchObject({
+      nodeId: "aaaaaaaaaaaa",
+      field: "uri",
+    });
+
+    store.getState().setPendingEditorError(null);
+    await store.getState().saveAsCopy();
+    expect(provider.debug.saved).toHaveLength(1);
+  });
+
+  it("applies explicit repairs and targeted raw edits with undo/redo and projects when clean", async () => {
+    const doc = createValidPlacesDoc();
+    const menu = findChild(doc, "menu________")!;
+    const bm = (menu.children as Record<string, unknown>[])[0];
+    delete bm.guid;
+    delete bm.id;
+    bm.uri = "not a uri";
+    bm.tags = "a,,b";
+    const store = createAppStore(createFakeFileProvider());
+    store.getState().loadOpenedFile({
+      path: "/virtual/broken.json",
+      content: JSON.stringify(doc),
+      fingerprint: { size: 10, mtime: "2026-12-26T12:00:00Z", sha256: "f".repeat(64) },
+    });
+    let state = store.getState();
+    expect(state.repair).not.toBeNull();
+    expect(state.history).toBeNull();
+    expect(state.repair!.selectedOccId).toBeTruthy();
+    const occId = state.repair!.selectedOccId!;
+    const initialErrorCodes = state.repair!.validation.errors.map((issue) => issue.code);
+    expect(initialErrorCodes).toEqual(
+      expect.arrayContaining(["missing-guid", "missing-id", "invalid-uri", "invalid-tags"]),
+    );
+    const initialErrorCount = state.repair!.validation.errors.length;
+    expect(state.persistentStatus).toBe(`Repair mode — ${initialErrorCount} errors`);
+
+    const guidOffer = state.repair!.validation.repairOffers.find(
+      (offer) => offer.kind === "synthesize-missing-guid" && offer.occId === occId,
+    )!;
+    expect(store.getState().applyRepairOffer(guidOffer.id)).toBe(true);
+    state = store.getState();
+    expect(state.repair!.validation.errors.map((e) => e.code)).not.toContain("missing-guid");
+    expect(state.repair!.past).toHaveLength(1);
+    expect(state.repair!.past[0].label).toMatch(/guid/i);
+    expect(state.persistentStatus).toBe(
+      `Repair mode — ${state.repair!.validation.errors.length} errors`,
+    );
+
+    store.getState().undo();
+    state = store.getState();
+    expect(state.repair!.validation.errors.map((e) => e.code)).toContain("missing-guid");
+    expect(state.repair!.past).toHaveLength(0);
+    expect(state.repair!.future).toHaveLength(1);
+    expect(state.status?.text).toMatch(/^Undo:/);
+    store.getState().redo();
+    state = store.getState();
+    expect(state.repair!.validation.errors.map((e) => e.code)).not.toContain("missing-guid");
+    expect(state.repair!.future).toHaveLength(0);
+
+    const uriFix = store.getState().editRawField(occId, "uri", "https://fixed.example/");
+    expect(uriFix).toMatchObject({ ok: true, changed: true });
+    state = store.getState();
+    expect(state.repair!.validation.errors.map((e) => e.code)).not.toContain("invalid-uri");
+
+    const badFix = store.getState().editRawField(occId, "uri", "still not a uri");
+    expect(badFix.ok).toBe(false);
+    expect(store.getState().repair!.past).toHaveLength(2);
+
+    const tagsFix = store.getState().editRawField(occId, "tags", ["a", "b"]);
+    expect(tagsFix).toMatchObject({ ok: true, changed: true });
+    expect(store.getState().repair!.validation.errors.map((e) => e.code)).not.toContain(
+      "invalid-tags",
+    );
+    // Exact same normalized value is a no-op.
+    const noOp = store.getState().editRawField(occId, "tags", ["b", "a"]);
+    expect(noOp).toMatchObject({ ok: true, changed: false, noOp: true });
+    expect(store.getState().repair!.past).toHaveLength(3);
+
+    const titleFix = store.getState().editRawField(occId, "title", "Fixed Title");
+    expect(titleFix).toMatchObject({ ok: true, changed: true });
+    expect(store.getState().repair!.past).toHaveLength(4);
+    const view = describeRawOccurrenceForInspector(store.getState().repair!.raw, occId);
+    expect(view?.titleValue).toBe("Fixed Title");
+
+    // Remove tags entirely (targeted delete) still leaves missing-id.
+    const clearTags = store.getState().editRawField(occId, "tags", []);
+    expect(clearTags).toMatchObject({ ok: true, changed: true });
+    expect(getRawOccurrenceFieldValueForTest(store.getState().repair!.raw, occId, "tags")).toBeUndefined();
+
+    const idOffer = store.getState().repair!.validation.repairOffers.find(
+      (offer) => offer.kind === "synthesize-missing-id" && offer.occId === occId,
+    )!;
+    expect(store.getState().applyRepairOffer(idOffer.id)).toBe(true);
+    state = store.getState();
+    expect(state.repair).toBeNull();
+    expect(state.history).not.toBeNull();
+    expect(state.history!.present.filePath).toBe("/virtual/broken.json");
+    expect(state.history!.present.validation.errors).toEqual([]);
+    expect(state.persistentStatus).toBeNull();
+    expect(state.clipboard.mode).toBeNull();
+    expect(state.status?.text).toContain("Repair complete");
+    const repaired = Object.values(state.history!.present.nodes).find(
+      (node) => node.raw.title === "Fixed Title",
+    )!;
+    expect(repaired.raw.uri).toBe("https://fixed.example/");
+    expect(repaired.raw.tags).toBeUndefined();
+    expect(typeof repaired.raw.guid).toBe("string");
+    expect(Object.keys(state.history!.present.nodes)).toHaveLength(9);
+    expect(state.history!.past).toHaveLength(0);
+  });
+});
+
+import {
+  describeRawOccurrenceForInspector,
+  getRawOccurrenceFieldValue as getRawOccurrenceFieldValueForTest,
+} from "../schema/places/adapter";

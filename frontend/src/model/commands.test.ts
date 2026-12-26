@@ -89,6 +89,46 @@ describe("clipboard and history command availability", () => {
     expect(store.getState().contextMenu).toBeNull();
   });
 
+  it("enables repair undo/redo while structural and save commands stay blocked", async () => {
+    const doc = cloneJson(createValidPlacesDoc()) as Record<string, unknown>;
+    const menu = findChild(doc, "menu________")!;
+    const bm = (menu.children as Record<string, unknown>[])[0];
+    delete bm.guid;
+    bm.uri = "not a uri";
+    const store = createAppStore(createFakeFileProvider());
+    store.getState().loadOpenedFile({
+      path: "/virtual/broken.json",
+      content: JSON.stringify(doc),
+      fingerprint: { size: 1, mtime: "2026-12-26T12:00:00Z", sha256: "0".repeat(64) },
+    });
+    expect(store.getState().repair).not.toBeNull();
+    expect(isCommandEnabled("history.undo", store.getState())).toBe(false);
+    expect(isCommandEnabled("history.redo", store.getState())).toBe(false);
+    expect(isCommandEnabled("file.save", store.getState())).toBe(false);
+    expect(isCommandEnabled("file.saveAs", store.getState())).toBe(false);
+    expect(isCommandEnabled("clipboard.cut", store.getState())).toBe(false);
+    expect(isCommandEnabled("clipboard.copy", store.getState())).toBe(false);
+    expect(isCommandEnabled("clipboard.paste", store.getState())).toBe(false);
+    expect(isCommandEnabled("contextMenu.open", store.getState())).toBe(false);
+
+    const offer = store
+      .getState()
+      .repair!.validation.repairOffers.find((item) => item.kind === "synthesize-missing-guid")!;
+    expect(store.getState().applyRepairOffer(offer.id)).toBe(true);
+    // Still one invalid-uri error, so repair mode remains active with undo history.
+    expect(store.getState().repair).not.toBeNull();
+    expect(isCommandEnabled("history.undo", store.getState())).toBe(true);
+    expect(isCommandEnabled("history.redo", store.getState())).toBe(false);
+    expect(dispatchCommand("history.undo", store)).toBe(true);
+    expect(store.getState().status?.text).toMatch(/^Undo:/);
+    expect(isCommandEnabled("history.undo", store.getState())).toBe(false);
+    expect(isCommandEnabled("history.redo", store.getState())).toBe(true);
+    expect(dispatchCommand("history.redo", store)).toBe(true);
+    expect(store.getState().status?.text).toMatch(/^Redo:/);
+    expect(isCommandEnabled("file.saveAs", store.getState())).toBe(false);
+    expect(isCommandEnabled("clipboard.cut", store.getState())).toBe(false);
+  });
+
   it("disables paste with no cursor, stale cut clipboard or repair mode", async () => {
     const store = await openMinimalStore();
     store.getState().selectRow("left", "KqtHyRpn9LM4");

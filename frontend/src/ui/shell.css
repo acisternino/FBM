@@ -596,6 +596,91 @@
   font-size: 11px;
 }
 
+.field-error {
+  color: var(--error);
+  font-size: 11px;
+}
+
+.field-warning {
+  color: var(--warn);
+  font-size: 11px;
+}
+
+.field-input[aria-invalid="true"] {
+  border-color: var(--error);
+}
+
+/* ---------- Tag chip editor ---------- */
+
+.tag-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface-muted);
+}
+
+.tag-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  min-height: 18px;
+}
+
+.tag-empty {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  padding: 0 2px 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 11px;
+}
+
+.tag-chip > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tag-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: default;
+}
+
+.tag-chip-remove:hover {
+  background: var(--border);
+  color: var(--text);
+}
+
+.tag-input {
+  width: 100%;
+  padding: 3px 5px;
+  background: var(--surface);
+}
+
 .managed-fields {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
@@ -814,38 +899,200 @@
   }
 }
 
-/* ---------- Repair placeholder ---------- */
+/* ---------- Repair mode ---------- */
 
-.repair-placeholder {
+.repair-panel {
   flex: 1 1 auto;
   min-width: 0;
-  padding: 20px 24px;
-  overflow: auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 16px 18px;
+  overflow: hidden;
+  background: var(--surface);
 }
 
-.repair-placeholder h2 {
-  margin: 0 0 8px;
+.repair-header h2 {
+  margin: 0 0 6px;
   font-size: 15px;
 }
 
 .repair-note {
   margin: 0 0 12px;
   color: var(--text-muted);
-}
-
-.repair-issue-list {
-  margin: 0;
-  padding-left: 18px;
   font-size: 12px;
 }
 
-.repair-issue-list li {
-  margin-bottom: 6px;
+.repair-columns {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(240px, 1fr) minmax(260px, 1fr);
+  gap: 16px;
 }
 
-.repair-issue-list code {
-  font-family: var(--font-mono);
+.repair-tree-section,
+.repair-issues-section {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  overflow: hidden;
+}
+
+.repair-section-title {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-muted);
+  color: var(--text-muted);
   font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.repair-tree {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 0;
+  outline: none;
+}
+
+.repair-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding-right: 6px;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.repair-row:hover {
+  background: var(--surface-muted);
+}
+
+.repair-row.selected {
+  background: var(--selection-bg);
+}
+
+.repair-row:focus-visible {
+  outline: 2px solid var(--cursor-ring);
+  outline-offset: -2px;
+}
+
+.repair-row-path {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.repair-badge {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.repair-badge.error {
+  background: var(--error-bg);
+  color: var(--error);
+}
+
+.repair-badge.warning {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+.repair-slot-row {
+  color: var(--error);
+}
+
+.repair-issue-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.repair-inspect-button {
+  margin-left: auto;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11px;
+  cursor: default;
+}
+
+.repair-inspect-button:hover {
+  background: var(--surface-muted);
+}
+
+.repair-actions {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.repair-actions-title {
+  margin: 0 0 6px;
+  color: var(--text-muted);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.repair-offer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.repair-offer {
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+}
+
+.repair-offer-label {
+  font-weight: 600;
+  font-size: 12px;
+}
+
+.repair-offer-description,
+.repair-offer-summary {
+  margin-top: 3px;
+  color: var(--text-muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.repair-apply-button {
+  margin-top: 6px;
+}
+
+.repair-global-offers {
+  padding: 8px;
+  border-top: 1px solid var(--border);
+  max-height: 40%;
+  overflow: auto;
 }
 
 /* ---------- Modals / dialogs ---------- */

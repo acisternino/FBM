@@ -63,13 +63,22 @@ export function isCommandEnabled(id: CommandId, state: AppStoreState): boolean {
     case "help.about":
       return true;
     case "file.save":
-      return hasDoc && !hasErrors && isAppDirty(state);
+      return (
+        hasDoc &&
+        !hasErrors &&
+        !state.pendingEditorError &&
+        isAppDirty(state)
+      );
     case "file.saveAs":
-      return hasDoc && !hasErrors;
+      return hasDoc && !hasErrors && !state.pendingEditorError;
     case "history.undo":
-      return Boolean(state.history) && canUndo(state.history!);
+      return state.repair
+        ? state.repair.past.length > 0
+        : Boolean(state.history) && canUndo(state.history!);
     case "history.redo":
-      return Boolean(state.history) && canRedo(state.history!);
+      return state.repair
+        ? state.repair.future.length > 0
+        : Boolean(state.history) && canRedo(state.history!);
     case "clipboard.cut":
     case "clipboard.copy": {
       if (!hasDoc || !doc) return false;

@@ -1,11 +1,16 @@
 import { useEffect, useMemo, useRef } from "react";
 import type { DocNode } from "../model/types";
+import type { EditableField } from "../model/store";
 import { getCommandTargets } from "../model/selection";
+import { isLockedForMutation } from "../model/guards";
 import {
+  collectDocumentTagVocabulary,
   describeNodeForInspector,
   type InspectorNodeView,
 } from "../schema/places/adapter";
 import { useAppStore, useAppStoreApi } from "./AppStoreContext";
+import { EditableTextField, TagsField } from "./InspectorFields";
+import { RepairInspector } from "./RepairInspector";
 import { PanelCollapseIcon, PanelExpandIcon } from "./icons";
 
 function prettyValue(value: unknown): string {
@@ -21,64 +26,105 @@ function SingleNodeInspector({
   node,
   view,
   titleInputRef,
+  uriInputRef,
+  tagsInputRef,
+  tagVocabulary,
 }: {
   node: DocNode;
   view: InspectorNodeView;
   titleInputRef: React.RefObject<HTMLInputElement>;
+  uriInputRef: React.RefObject<HTMLInputElement>;
+  tagsInputRef: React.RefObject<HTMLInputElement>;
+  tagVocabulary: string[];
 }) {
+  const store = useAppStoreApi();
+  const options = {
+    isBuiltinRoot: view.isBuiltinRoot,
+    isReadOnly: view.isReadOnly,
+    isOpaque: node.kind === "opaque",
+  } as const;
+
+  const pendingErrorHandler = (field: EditableField) => (message: string | null) => {
+    const current = store.getState().pendingEditorError;
+    if (message) {
+      store.getState().setPendingEditorError({ nodeId: node.id, field, error: message });
+    } else if (current && current.nodeId === node.id && current.field === field) {
+      store.getState().setPendingEditorError(null);
+    }
+  };
+
   return (
     <form className="property-form" onSubmit={(event) => event.preventDefault()}>
       <div className="inspector-kind-row">
         <span className={`kind-badge kind-${node.kind}`}>{view.kindLabel}</span>
       </div>
 
-      <label className="field">
-        <span className="field-label">{view.titleLabel}</span>
-        <input
-          ref={titleInputRef}
-          className="field-input"
-          data-testid="inspector-title"
-          aria-label="Title"
-          type="text"
-          readOnly
-          aria-readonly="true"
-          value={view.titleValue}
-          placeholder={node.kind === "separator" ? "Separator title is empty" : undefined}
-        />
-        {view.titleNote && <span className="field-note">{view.titleNote}</span>}
-      </label>
+      <EditableTextField
+        identityKey={`${node.id}:title`}
+        kind={node.kind}
+        options={options}
+        field="title"
+        value={view.titleValue}
+        editable={view.titleEditable}
+        label={view.titleLabel}
+        testId="inspector-title"
+        ariaLabel="Title"
+        placeholder={node.kind === "separator" ? "Separator title is empty" : undefined}
+        note={view.titleNote}
+        inputRef={titleInputRef}
+        onCommit={(value) => store.getState().editNodeField(node.id, "title", value)}
+        onPendingError={pendingErrorHandler("title")}
+      />
 
       {view.uri && (
-        <label className="field">
-          <span className="field-label">URI</span>
-          <input
-            className="field-input mono"
-            data-testid="inspector-uri"
-            aria-label="URI"
-            type="text"
-            readOnly
-            aria-readonly="true"
-            value={view.uri.value}
-          />
-          {view.uri.note && <span className="field-note">{view.uri.note}</span>}
-        </label>
+        <EditableTextField
+          identityKey={`${node.id}:uri`}
+          kind={node.kind}
+          options={options}
+          field="uri"
+          value={view.uri.value}
+          editable={view.uri.editable}
+          label="URI"
+          testId="inspector-uri"
+          ariaLabel="URI"
+          mono
+          note={view.uri.note}
+          inputRef={uriInputRef}
+          onCommit={(value) => store.getState().editNodeField(node.id, "uri", value)}
+          onPendingError={pendingErrorHandler("uri")}
+        />
       )}
 
-      {view.tags && (
-        <label className="field">
-          <span className="field-label">Tags</span>
-          <input
-            className="field-input"
-            data-testid="inspector-tags"
-            aria-label="Tags"
-            type="text"
-            readOnly
-            aria-readonly="true"
+      {view.tags &&
+        (view.tags.editable ? (
+          <TagsField
+            identityKey={`${node.id}:tags`}
+            kind={node.kind}
+            options={options}
+            field="tags"
             value={view.tags.value}
-            placeholder="No tags"
+            label="Tags"
+            testId="inspector-tags"
+            vocabulary={tagVocabulary}
+            inputRef={tagsInputRef}
+            onCommit={(value) => store.getState().editNodeField(node.id, "tags", value)}
+            onPendingError={pendingErrorHandler("tags")}
           />
-        </label>
-      )}
+        ) : (
+          <label className="field">
+            <span className="field-label">Tags</span>
+            <input
+              className="field-input"
+              data-testid="inspector-tags"
+              aria-label="Tags"
+              type="text"
+              readOnly
+              aria-readonly="true"
+              value={view.tags.value}
+              placeholder="No tags"
+            />
+          </label>
+        ))}
 
       <dl className="managed-fields">
         <dt>Type</dt>
@@ -144,9 +190,13 @@ export function Inspector() {
   const doc = useAppStore((s) => s.history?.present ?? null);
   const paneState = useAppStore((s) => s.view.panes[s.view.activePane]);
   const focusTitleRequest = useAppStore((s) => s.focusTitleRequest);
+  const focusFieldRequest = useAppStore((s) => s.focusFieldRequest);
   const repair = useAppStore((s) => s.repair);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
+  const uriInputRef = useRef<HTMLInputElement | null>(null);
+  const tagsInputRef = useRef<HTMLInputElement | null>(null);
   const lastFocusRequest = useRef(0);
+  const lastFocusFieldNonce = useRef(0);
 
   const targets = useMemo(
     () => (doc ? getCommandTargets(doc, paneState) : null),
@@ -157,8 +207,17 @@ export function Inspector() {
       ? doc.nodes[targets.editNodeId] ?? null
       : null;
   const nodeView = useMemo(
-    () => (selectedNode ? describeNodeForInspector(selectedNode) : null),
-    [selectedNode],
+    () =>
+      selectedNode && doc
+        ? describeNodeForInspector(selectedNode, {
+            isReadOnly: isLockedForMutation(doc, selectedNode.id),
+          })
+        : null,
+    [selectedNode, doc],
+  );
+  const tagVocabulary = useMemo(
+    () => (doc ? collectDocumentTagVocabulary(doc) : []),
+    [doc],
   );
 
   useEffect(() => {
@@ -168,6 +227,32 @@ export function Inspector() {
     titleInputRef.current?.focus();
     titleInputRef.current?.select?.();
   }, [focusTitleRequest, inspectorOpen, selectedNode]);
+
+  useEffect(() => {
+    if (!inspectorOpen || !selectedNode || !focusFieldRequest) return;
+    if (focusFieldRequest.nonce === lastFocusFieldNonce.current) return;
+    if (focusFieldRequest.nodeId !== selectedNode.id) return;
+    lastFocusFieldNonce.current = focusFieldRequest.nonce;
+    const ref =
+      focusFieldRequest.field === "title"
+        ? titleInputRef
+        : focusFieldRequest.field === "uri"
+          ? uriInputRef
+          : tagsInputRef;
+    ref.current?.focus();
+    ref.current?.select?.();
+  }, [focusFieldRequest, inspectorOpen, selectedNode]);
+
+  const selectedNodeId = selectedNode?.id ?? null;
+  useEffect(() => {
+    return () => {
+      if (!selectedNodeId) return;
+      const pending = store.getState().pendingEditorError;
+      if (pending && pending.nodeId === selectedNodeId) {
+        store.getState().setPendingEditorError(null);
+      }
+    };
+  }, [selectedNodeId, store]);
 
   return (
     <aside
@@ -193,10 +278,7 @@ export function Inspector() {
       {inspectorOpen && (
         <div className="inspector-body" data-testid="inspector-body">
           {repair && !doc ? (
-            <div className="inspector-hint">
-              Repair mode — {repair.validation.errors.length} error
-              {repair.validation.errors.length === 1 ? "" : "s"}.
-            </div>
+            <RepairInspector repair={repair} />
           ) : !doc || !targets || targets.inspector === "empty" ? (
             <p className="inspector-hint" data-testid="inspector-empty">
               Select a single item to edit
@@ -210,6 +292,9 @@ export function Inspector() {
               node={selectedNode}
               view={nodeView}
               titleInputRef={titleInputRef}
+              uriInputRef={uriInputRef}
+              tagsInputRef={tagsInputRef}
+              tagVocabulary={tagVocabulary}
             />
           ) : (
             <p className="inspector-hint">Select a single item to edit</p>

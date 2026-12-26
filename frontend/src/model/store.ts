@@ -15,9 +15,17 @@ import type {
   ValidationReport,
 } from "./types";
 import {
+  applyRawFieldEdit,
+  applyRepair,
   createOperationEnv,
+  describeRawOccurrenceForInspector,
+  getRawOccurrenceFieldValue,
   loadPlacesBackup,
+  nextIdFromRaw,
   prepareSave,
+  projectToDocument,
+  validateFieldEdit,
+  type OccId,
   type RawDocument,
 } from "../schema/places/adapter";
 import {
@@ -31,7 +39,12 @@ import {
   selectRange,
   toggleSelection,
 } from "./selection";
-import { applyDrop, moveNodes } from "./operations";
+import {
+  applyDrop,
+  editNode as editNodeOperation,
+  moveNodes,
+  type NodeEditPatch,
+} from "./operations";
 import {
   createTitleComparator,
   describeSortMessage,
@@ -66,11 +79,47 @@ export interface StatusMessage {
   kind: "info" | "warning" | "error";
 }
 
+export interface RepairSnapshot {
+  raw: RawDocument;
+  validation: ValidationReport;
+}
+
+export interface RepairHistoryEntry {
+  label: string;
+  before: RepairSnapshot;
+  after: RepairSnapshot;
+}
+
 export interface RepairState {
   raw: RawDocument;
   validation: ValidationReport;
   filePath: string | null;
   fingerprint: FileFingerprint;
+  selectedOccId: OccId | null;
+  past: RepairHistoryEntry[];
+  future: RepairHistoryEntry[];
+}
+
+export type EditableField = "title" | "uri" | "tags";
+
+export interface PendingEditorError {
+  nodeId: NodeId;
+  field: EditableField;
+  error: string;
+}
+
+export interface FocusFieldRequest {
+  nodeId: NodeId;
+  field: EditableField;
+  nonce: number;
+}
+
+export interface EditFieldResult {
+  ok: boolean;
+  changed: boolean;
+  noOp?: boolean;
+  error?: string;
+  warning?: string;
 }
 
 export interface PaneSelectionModifiers {
@@ -106,6 +155,8 @@ export interface AppStoreState {
   view: ViewState;
   clipboard: ClipboardState;
   contextMenu: ContextMenuState | null;
+  pendingEditorError: PendingEditorError | null;
+  focusFieldRequest: FocusFieldRequest | null;
   aboutOpen: boolean;
   inspectorOpen: boolean;
   splitRatio: number;
@@ -146,6 +197,11 @@ export interface AppStoreState {
   cutSelection(): boolean;
   copySelection(): boolean;
   pasteClipboard(): boolean;
+  editNodeField(nodeId: NodeId, field: EditableField, value: unknown): EditFieldResult;
+  setPendingEditorError(error: PendingEditorError | null): void;
+  selectRepairOccurrence(occId: OccId | null): void;
+  applyRepairOffer(offerId: string): boolean;
+  editRawField(occId: OccId, field: EditableField, value: unknown): EditFieldResult;
   openContextMenu(
     paneId: PaneId,
     targetId: NodeId,
@@ -296,6 +352,83 @@ export function createAppStore(provider: FileProvider) {
       return true;
     };
 
+    const repairStatusText = (validation: ValidationReport): string => {
+      const count = validation.errors.length;
+      return `Repair mode — ${count} error${count === 1 ? "" : "s"}`;
+    };
+
+    const finishRepairIfClean = (
+      result: { raw: RawDocument; validation: ValidationReport },
+      filePath: string | null,
+      fingerprint: FileFingerprint,
+      label: string,
+    ): boolean => {
+      if (result.validation.errors.length > 0) return false;
+      const document = projectToDocument(result.raw, { filePath, fingerprint });
+      const history = createHistory(document);
+      set({
+        history,
+        repair: null,
+        view: createInitialViewState(),
+        clipboard: createClipboard(),
+        contextMenu: null,
+        pendingEditorError: null,
+        focusFieldRequest: null,
+        inspectorOpen: true,
+        persistentStatus: null,
+        focusTreeRequest: get().focusTreeRequest + 1,
+        status: nextStatus(`Repair complete — ${label}`),
+      });
+      return true;
+    };
+
+    const updateRepairResult = (
+      repair: RepairState,
+      result: {
+        raw: RawDocument;
+        validation: ValidationReport;
+        summary: string;
+      },
+      label: string,
+      preferredOccId: OccId | null,
+      statusText: string,
+    ): void => {
+      if (
+        finishRepairIfClean(result, repair.filePath, repair.fingerprint, "document ready for editing")
+      ) {
+        return;
+      }
+      const before: RepairSnapshot = {
+        raw: repair.raw,
+        validation: repair.validation,
+      };
+      const after: RepairSnapshot = {
+        raw: result.raw,
+        validation: result.validation,
+      };
+      const entry: RepairHistoryEntry = { label, before, after };
+      let past = [...repair.past, entry];
+      if (past.length > 100) past = past.slice(past.length - 100);
+      const selectedOccId =
+        repair.selectedOccId && result.raw.occurrences[repair.selectedOccId]
+          ? repair.selectedOccId
+          : preferredOccId && result.raw.occurrences[preferredOccId]
+            ? preferredOccId
+            : null;
+      set({
+        repair: {
+          ...repair,
+          raw: result.raw,
+          validation: result.validation,
+          selectedOccId,
+          past,
+          future: [],
+        },
+        persistentStatus: repairStatusText(result.validation),
+        status: nextStatus(statusText),
+      });
+    };
+
     const applyOpenedFile = (file: OpenedFile): void => {
       const result = loadPlacesBackup(file.content, {
         filePath: file.path,
@@ -309,6 +442,8 @@ export function createAppStore(provider: FileProvider) {
           view: createInitialViewState(),
           clipboard: createClipboard(),
           contextMenu: null,
+          pendingEditorError: null,
+          focusFieldRequest: null,
           inspectorOpen: true,
           persistentStatus: null,
           focusTreeRequest: get().focusTreeRequest + 1,
@@ -318,6 +453,8 @@ export function createAppStore(provider: FileProvider) {
       }
       if (result.status === "repair") {
         const count = result.validation.errors.length;
+        const firstErrorOccId =
+          result.validation.errors.find((issue) => issue.occId)?.occId ?? null;
         set({
           history: null,
           repair: {
@@ -325,10 +462,15 @@ export function createAppStore(provider: FileProvider) {
             validation: result.validation,
             filePath: file.path,
             fingerprint: file.fingerprint,
+            selectedOccId: firstErrorOccId,
+            past: [],
+            future: [],
           },
           view: createInitialViewState(),
           clipboard: createClipboard(),
           contextMenu: null,
+          pendingEditorError: null,
+          focusFieldRequest: null,
           inspectorOpen: true,
           persistentStatus: `Repair mode — ${count} error${count === 1 ? "" : "s"}`,
           focusTreeRequest: get().focusTreeRequest + 1,
@@ -387,6 +529,8 @@ export function createAppStore(provider: FileProvider) {
       view: createInitialViewState(),
       clipboard: createClipboard(),
       contextMenu: null,
+      pendingEditorError: null,
+      focusFieldRequest: null,
       aboutOpen: false,
       inspectorOpen: true,
       splitRatio: 0.5,
@@ -444,6 +588,21 @@ export function createAppStore(provider: FileProvider) {
         if (!doc || state.repair || doc.validation.errors.length > 0) {
           set({
             status: nextStatus("Save As is not available for this document.", "error"),
+          });
+          return;
+        }
+        if (state.pendingEditorError) {
+          const pending = state.pendingEditorError;
+          set({
+            status: nextStatus(
+              `Save As blocked: fix invalid ${pending.field} (${pending.error})`,
+              "error",
+            ),
+            focusFieldRequest: {
+              nodeId: pending.nodeId,
+              field: pending.field,
+              nonce: (state.focusFieldRequest?.nonce ?? 0) + 1,
+            },
           });
           return;
         }
@@ -900,6 +1059,168 @@ export function createAppStore(provider: FileProvider) {
         return true;
       },
 
+      editNodeField(nodeId, field, value) {
+        const state = get();
+        const doc = presentDoc();
+        if (!doc || state.repair || !state.history) {
+          return { ok: false, changed: false, error: "No editable document is open." };
+        }
+        const env = createOperationEnv({
+          now: () => Date.now() * 1000,
+          nextId: doc.nextId,
+        });
+        const patch: NodeEditPatch =
+          field === "title"
+            ? { title: value as string }
+            : field === "uri"
+              ? { uri: value as string }
+              : { tags: value === undefined ? null : (value as string | string[] | null) };
+        const result = editNodeOperation(doc, nodeId, patch, env);
+        if (!result.ok) {
+          return {
+            ok: false,
+            changed: false,
+            error: result.error ?? "Edit rejected.",
+          };
+        }
+        const warning =
+          result.warnings && result.warnings.length > 0
+            ? result.warnings.join(" ")
+            : undefined;
+        if (!result.changed) {
+          set({
+            pendingEditorError:
+              state.pendingEditorError &&
+              state.pendingEditorError.nodeId === nodeId &&
+              state.pendingEditorError.field === field
+                ? null
+                : state.pendingEditorError,
+          });
+          return { ok: true, changed: false, noOp: true, warning };
+        }
+        const beforeFocus = snapshotViewFocus(state.view);
+        const history = commitHistory(state.history, result.state, {
+          label:
+            field === "title"
+              ? "Edit title"
+              : field === "uri"
+                ? "Edit URI"
+                : "Edit tags",
+          viewBefore: beforeFocus,
+          viewAfter: beforeFocus,
+        });
+        set({
+          history,
+          clipboard: reconcileClipboard(result.state, state.clipboard),
+          pendingEditorError: null,
+          status: nextStatus(
+            warning ? `Updated ${field} — warning: ${warning}` : `Updated ${field}`,
+            warning ? "warning" : "info",
+          ),
+        });
+        return { ok: true, changed: true, warning };
+      },
+
+      setPendingEditorError(error) {
+        const current = get().pendingEditorError;
+        if (
+          error === null
+            ? current === null
+            : current &&
+              current.nodeId === error.nodeId &&
+              current.field === error.field &&
+              current.error === error.error
+        ) {
+          return;
+        }
+        set({ pendingEditorError: error });
+      },
+
+      selectRepairOccurrence(occId) {
+        const repair = get().repair;
+        if (!repair) return;
+        const nextOccId = occId && repair.raw.occurrences[occId] ? occId : null;
+        if (repair.selectedOccId === nextOccId) return;
+        set({ repair: { ...repair, selectedOccId: nextOccId } });
+      },
+
+      applyRepairOffer(offerId) {
+        const state = get();
+        const repair = state.repair;
+        if (!repair) return false;
+        const offer = repair.validation.repairOffers.find((item) => item.id === offerId);
+        if (!offer) {
+          set({ status: nextStatus("Repair action is no longer available.", "error") });
+          return false;
+        }
+        const env = createOperationEnv({
+          now: () => Date.now() * 1000,
+          nextId: nextIdFromRaw(repair.raw),
+        });
+        try {
+          const result = applyRepair(repair.raw, offer, env);
+          updateRepairResult(
+            repair,
+            result,
+            offer.label,
+            offer.occId ?? null,
+            `Repair applied: ${result.summary}`,
+          );
+          return true;
+        } catch (error) {
+          set({
+            status: nextStatus(`Repair failed: ${errorMessage(error)}`, "error"),
+          });
+          return false;
+        }
+      },
+
+      editRawField(occId, field, value) {
+        const state = get();
+        const repair = state.repair;
+        if (!repair) {
+          return { ok: false, changed: false, error: "No repair document is open." };
+        }
+        const view = describeRawOccurrenceForInspector(repair.raw, occId);
+        if (!view) {
+          return { ok: false, changed: false, error: "Occurrence not found." };
+        }
+        const check = validateFieldEdit(view.kind, field, value, {
+          isBuiltinRoot: view.isBuiltinRoot,
+          isReadOnly: view.isReadOnly,
+          isOpaque: view.kind === "opaque",
+        });
+        if (!check.ok) {
+          return {
+            ok: false,
+            changed: false,
+            error: check.error ?? "Invalid field value.",
+          };
+        }
+        const currentValue = getRawOccurrenceFieldValue(repair.raw, occId, field);
+        if (currentValue === check.normalized) {
+          return { ok: true, changed: false, noOp: true, warning: check.warning };
+        }
+        try {
+          const result = applyRawFieldEdit(
+            repair.raw,
+            occId,
+            field,
+            check.normalized,
+          );
+          updateRepairResult(
+            repair,
+            result,
+            `Edit ${field}`,
+            occId,
+            `Updated ${field}`,
+          );
+          return { ok: true, changed: true, warning: check.warning };
+        } catch (error) {
+          return { ok: false, changed: false, error: errorMessage(error) };
+        }
+      },
+
       openContextMenu(paneId, targetId, position = null) {
         return showContextMenu(paneId, targetId, position ?? null);
       },
@@ -1161,6 +1482,30 @@ export function createAppStore(provider: FileProvider) {
 
       undo() {
         const state = get();
+        if (state.repair) {
+          const repair = state.repair;
+          const entry = repair.past[repair.past.length - 1];
+          if (!entry) return;
+          const past = repair.past.slice(0, -1);
+          const future = [entry, ...repair.future];
+          const selectedOccId =
+            repair.selectedOccId && entry.before.raw.occurrences[repair.selectedOccId]
+              ? repair.selectedOccId
+              : null;
+          set({
+            repair: {
+              ...repair,
+              raw: entry.before.raw,
+              validation: entry.before.validation,
+              selectedOccId,
+              past,
+              future,
+            },
+            persistentStatus: repairStatusText(entry.before.validation),
+            status: nextStatus(`Undo: ${entry.label}`),
+          });
+          return;
+        }
         if (!state.history) return;
         const result = undoHistory(state.history);
         if (!result.entry) return;
@@ -1173,12 +1518,37 @@ export function createAppStore(provider: FileProvider) {
           history: result.history,
           view: nextView,
           clipboard: reconcileClipboard(doc, state.clipboard),
+          pendingEditorError: null,
           status: nextStatus(`Undo: ${result.entry.label}`),
         });
       },
 
       redo() {
         const state = get();
+        if (state.repair) {
+          const repair = state.repair;
+          const entry = repair.future[0];
+          if (!entry) return;
+          const future = repair.future.slice(1);
+          const past = [...repair.past, entry];
+          const selectedOccId =
+            repair.selectedOccId && entry.after.raw.occurrences[repair.selectedOccId]
+              ? repair.selectedOccId
+              : null;
+          set({
+            repair: {
+              ...repair,
+              raw: entry.after.raw,
+              validation: entry.after.validation,
+              selectedOccId,
+              past,
+              future,
+            },
+            persistentStatus: repairStatusText(entry.after.validation),
+            status: nextStatus(`Redo: ${entry.label}`),
+          });
+          return;
+        }
         if (!state.history) return;
         const result = redoHistory(state.history);
         if (!result.entry) return;
@@ -1191,6 +1561,7 @@ export function createAppStore(provider: FileProvider) {
           history: result.history,
           view: nextView,
           clipboard: reconcileClipboard(doc, state.clipboard),
+          pendingEditorError: null,
           status: nextStatus(`Redo: ${result.entry.label}`),
         });
       },
