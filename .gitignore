@@ -30,6 +30,11 @@ test-results/
 # Wails compiled output (keep tracked build assets under build/ if generated)
 build/bin/
 
+# Wails AppImage staging (downloaded linuxdeploy, copied binary/icon, unpacked AppDir)
+build/linux/appimage/build/
+build/linux/appimage/fbm
+build/linux/appimage/fbm.png
+
 # Local environment / logs
 .env
 .env.*

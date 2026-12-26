@@ -96,14 +96,28 @@ maintainer and vendor instead of the template placeholders. Packages were
 inspected with `ar`/`tar`, `rpm -qlp`/`rpm -qp`, and `tar --use-compress-program=zstd -tf`;
 installation itself was not performed on this host (would modify system paths).
 
-### AppImage
+### AppImage (built after explicit approval)
 
-Not run on this host. Wails' `generate appimage` implementation downloads its
-pinned external AppImage type-2 runtime / linuxdeploy tooling to a cache on
-first use (and the scaffold's `build/linux/appimage/build.sh` downloads
-`linuxdeploy`). Per the project rule against silently installing/downloading
-tools, this was left for an explicit tooling/network approval. Command once
-approved: `wails3 task linux:create:appimage`.
+```sh
+wails3 task linux:create:appimage
+```
+
+Run after the user approved the one-time download. Wails v3.2.0 downloaded
+`linuxdeploy-x86_64.AppImage` (19 MB) from the linuxdeploy continuous release
+into `build/linux/appimage/build/`, used its embedded GTK plugin to bundle
+GTK4/WebKitGTK 6.0 plus the host WebKit helpers, disabled stripping
+(`NO_STRIP=1`, modern `.relr.dyn` system libraries), and packed the AppDir into
+a type-2 AppImage (runtime commit `fedfad5`). No system packages were installed;
+the linuxdeploy AppImage is executed with `--appimage-extract-and-run`.
+
+| Artifact | Size | SHA-256 | Notes |
+|---|---:|---|---|
+| `bin/fbm-x86_64.AppImage` | 103 MB | `bb804380c6c5e3530c1580714794bec11bf13d8bcc8c6e3a10481201497dab66` | ELF x86-64 type-2 AppImage; staging AppDir 293 MB under the git-ignored `build/linux/appimage/build/`; `./bin/fbm-x86_64.AppImage --appimage-version` confirms the runtime starts. |
+
+The AppImage was built on Fedora 45; portability still depends on bundled
+libraries and the host glibc baseline. Full GUI launch is covered by the manual
+checklist (§4). `build/linux/appimage/build/`, `build/linux/appimage/fbm` and
+`build/linux/appimage/fbm.png` are staging outputs and are git-ignored.
 
 ### Cross-platform package build smoke
 
