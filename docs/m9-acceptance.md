@@ -8,7 +8,8 @@
 
 Date: 2026-12-26. Host used for automated checks: Fedora Linux 45 (x86_64),
 Firefox 162.0.2 (`/usr/bin/firefox`), Wails v3.2.0, Go 1.27.5, Node.js 24.22.3,
-system Chromium 159 for Playwright.
+npm 11.19.1, git 2.98.0, and system Chromium 159 for Playwright (WebKit
+binaries were not installed).
 
 ## 1. Real Firefox restore acceptance (automated)
 
