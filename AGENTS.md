@@ -14,9 +14,9 @@ The shared synthetic test fixture is `testdata/bookmarks-sample.json` (300 ficti
 
 **Current status:** Public early 0.1.0 preview ([GitHub](https://github.com/acisternino/FBM)).
 Milestones 1–9, Preferences/themes, UI polish, Makefile shortcuts, and the
-portable synthetic-fixture cleanup are implemented. Delete is proposal-only;
-creation remains out of scope. No additional feature milestone is currently
-scheduled. Real-WebView, per-OS packaging, signing, and notarization checks
+portable synthetic-fixture cleanup are implemented. The Delete milestone was
+approved on 2026-12-27 and implementation is in progress; creation remains out
+of scope. Real-WebView, per-OS packaging, signing, and notarization checks
 remain release tasks; see `docs/m9-acceptance.md`. Historical milestone details
 are in `docs/milestones.md`.
 
