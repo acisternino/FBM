@@ -46,7 +46,11 @@ export {
   normalizeContainer,
   type SavePreparation,
 } from "./serialize";
-export { rewritePlaceUri, rewriteCopiedReferences } from "./references";
+export {
+  findPlaceReferenceIds,
+  rewritePlaceUri,
+  rewriteCopiedReferences,
+} from "./references";
 export {
   newGuid,
   createIdAllocator,

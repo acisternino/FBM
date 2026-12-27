@@ -3,6 +3,7 @@ import type { DocumentState, DocNode, PaneState } from "./types";
 import { createOperationEnv } from "../schema/places/identity";
 import { loadPlacesBackup } from "../schema/places/adapter";
 import { commitHistory, createHistory, redoHistory, undoHistory } from "./history";
+import { deleteNodes } from "./operations";
 import { getCommandTargets, getVisibleRows } from "./selection";
 import {
   createValidPlacesDoc,
@@ -415,5 +416,50 @@ describe("context-menu sort availability", () => {
     expect(canSortFolder(loaded.document, "tagsfolder12")).toBe(false);
     expect(sortFolder(loaded.document, "tagsfolder12", envAt(9000)).ok).toBe(false);
     expect(canSortFolder(loaded.document, "menu________")).toBe(false); // fixture menu has 1 item
+  });
+});
+
+describe("separator deletion followed by sorting", () => {
+  it("merges the former sections while keeping the remaining separator fixed", () => {
+    const b = makeTestBookmark("b", 0);
+    const separator1 = makeTestSeparator(1);
+    const a = makeTestBookmark("a", 2);
+    const separator2 = makeTestSeparator(3);
+    const c = makeTestBookmark("c", 4);
+    const doc = loadDocWithMenuChildren([b, separator1, a, separator2, c]);
+    const bId = b.guid as string;
+    const separator1Id = separator1.guid as string;
+    const aId = a.guid as string;
+    const separator2Id = separator2.guid as string;
+    const cId = c.guid as string;
+
+    const deleted = deleteNodes(doc, [separator1Id], envAt(6000));
+    expect(deleted.ok).toBe(true);
+    if (!deleted.ok) return;
+    expect(deleted.removedIds).toEqual([separator1Id]);
+    expect(deleted.state.nodes["menu________"].children).toEqual([
+      bId,
+      aId,
+      separator2Id,
+      cId,
+    ]);
+
+    const sorted = sortFolder(
+      deleted.state,
+      "menu________",
+      envAt(7000),
+      createTitleComparator("en"),
+    );
+    expect(sorted.ok).toBe(true);
+    if (!sorted.ok) return;
+    expect(sorted.state.nodes["menu________"].children).toEqual([
+      aId,
+      bId,
+      separator2Id,
+      cId,
+    ]);
+    expect(sorted.state.nodes["menu________"].children.indexOf(separator2Id)).toBe(2);
+    expect(sorted.state.nodes[separator2Id].raw.lastModified).toBe(1000);
+    expect(sorted.state.nodes[cId].raw.lastModified).toBe(1000);
   });
 });

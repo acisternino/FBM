@@ -35,6 +35,7 @@ import {
   isLockedForMutation,
 } from "./guards";
 import { payloadSelection } from "./selection";
+import { planDelete } from "./delete";
 import { resolveDrop, type DropMode, type DropTarget } from "./dnd";
 
 export interface CopiedTreeNode {
@@ -354,6 +355,49 @@ export function copyNodes(
 
   const trees = snapshotSubtrees(state, payload.ids);
   return insertCopiedTrees(state, trees, parentId, insertIndex, env);
+}
+
+/**
+ * Delete complete subtrees after strict atomic planning. Only surviving
+ * parents of top-level payload nodes are touched; all other surviving nodes
+ * and raw fields retain their identities and values.
+ */
+export function deleteNodes(
+  state: DocumentState,
+  ids: readonly NodeId[],
+  env: OperationEnv,
+): OperationResult {
+  const planned = planDelete(state, ids);
+  if (!planned.ok) return failure(state, planned.error);
+
+  const removedSet = new Set(planned.removedIds);
+  const topSet = new Set(planned.topIds);
+  const newNodes: Record<NodeId, DocNode> = { ...state.nodes };
+  for (const id of planned.removedIds) delete newNodes[id];
+
+  const affectedParents = new Set<NodeId>();
+  for (const id of planned.topIds) {
+    const parentId = state.nodes[id].parentId;
+    if (parentId !== null && !removedSet.has(parentId)) affectedParents.add(parentId);
+  }
+
+  const now = env.now();
+  for (const parentId of affectedParents) {
+    const parent = state.nodes[parentId];
+    if (!parent) continue;
+    newNodes[parentId] = {
+      ...parent,
+      children: parent.children.filter((childId) => !topSet.has(childId)),
+      raw: touchNodeRaw(parent.raw, now),
+    };
+  }
+
+  return {
+    state: { ...state, nodes: newNodes, dirty: true },
+    ok: true,
+    changed: true,
+    removedIds: [...planned.removedIds],
+  };
 }
 
 /**

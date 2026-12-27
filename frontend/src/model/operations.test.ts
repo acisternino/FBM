@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DocumentState, OperationEnv } from "./types";
-import { loadPlacesBackup } from "../schema/places/adapter";
+import { loadPlacesBackup, prepareSave } from "../schema/places/adapter";
 import { createOperationEnv } from "../schema/places/identity";
 import { rewritePlaceUri } from "../schema/places/references";
 import {
@@ -13,6 +13,7 @@ import {
 import {
   applyDrop,
   copyNodes,
+  deleteNodes,
   editNode,
   insertCopiedTrees,
   moveNodes,
@@ -664,6 +665,168 @@ describe("depth and numeric-id guards", () => {
     const failed = copyNodes(overLimit, ["bookmark1111"], "unfiled_____", 1, makeEnv(overLimit));
     expect(failed.ok).toBe(false);
     expect(failed.state).toBe(overLimit);
+  });
+});
+
+describe("deleteNodes", () => {
+  it("removes a leaf, touches only its surviving parent, and preserves other raw nodes", () => {
+    const state = makeOpsDoc();
+    const originalMenuChildren = [...state.nodes["menu________"].children];
+    const survivingBookmark = state.nodes["bookmarkA111"];
+    const result = deleteNodes(state, ["bookmark2222"], makeEnv(state, 9000));
+    expect(result.ok).toBe(true);
+    expect(result.changed).toBe(true);
+    if (!result.ok) return;
+    expect(result.removedIds).toEqual(["bookmark2222"]);
+    expect(result.state.nodes["bookmark2222"]).toBeUndefined();
+    expect(result.state.nodes["menu________"].children).toEqual([
+      "folderAaaaaa",
+      "separator111",
+      "bookmark1111",
+      "bookmark3333",
+    ]);
+    expect(result.state.nodes["menu________"].raw.lastModified).toBe(9000);
+    expect(result.state.nodes["bookmarkA111"]).toBe(survivingBookmark);
+    expect(result.state.nodes["bookmarkA111"].raw.unknownField).toEqual({ keep: [1, 2, 3] });
+    expect(result.state.nextId).toBe(state.nextId);
+    expect(result.state.dirty).toBe(true);
+    expect(state.nodes["menu________"].children).toEqual(originalMenuChildren);
+    expect(state.nodes["menu________"].raw.lastModified).toBe(1000);
+    expect(state.nodes["bookmark2222"].raw.lastModified).toBe(1000);
+  });
+
+  it("removes a complete subtree in pre-order without mutating deleted raw snapshots or nextId", () => {
+    const state = makeOpsDoc();
+    const removedIds = ["folderAaaaaa", "bookmarkA111", "bookmarkB222"];
+    const originalRaw = new Map(removedIds.map((id) => [id, state.nodes[id].raw]));
+    const originalMenuChildren = [...state.nodes["menu________"].children];
+    const nextId = state.nextId;
+    const result = deleteNodes(state, ["folderAaaaaa"], makeEnv(state, 8000));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.removedIds).toEqual(removedIds);
+    for (const id of removedIds) {
+      expect(result.state.nodes[id]).toBeUndefined();
+      expect(state.nodes[id].raw).toBe(originalRaw.get(id));
+      expect(state.nodes[id].raw.lastModified).toBe(1000);
+    }
+    expect(result.state.nodes["menu________"].children).toEqual([
+      "separator111",
+      "bookmark1111",
+      "bookmark2222",
+      "bookmark3333",
+    ]);
+    expect(result.state.nodes["menu________"].raw.lastModified).toBe(8000);
+    expect(result.state.nodes["separator111"].raw).toBe(state.nodes["separator111"].raw);
+    expect(result.state.nextId).toBe(nextId);
+    expect(state.nodes["menu________"].children).toEqual(originalMenuChildren);
+  });
+
+  it("leaves an empty normal folder in memory and omits children/normalizes indexes on save", () => {
+    const state = makeOpsDoc();
+    const result = deleteNodes(
+      state,
+      ["bookmarkB222", "bookmarkA111"],
+      makeEnv(state, 9000),
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.removedIds).toEqual(["bookmarkA111", "bookmarkB222"]);
+    expect(result.state.nodes["folderAaaaaa"].children).toEqual([]);
+    expect(result.state.nodes["folderAaaaaa"].raw.lastModified).toBe(9000);
+    expect(result.state.nodes["menu________"].raw.lastModified).toBe(1000);
+
+    const prepared = prepareSave(result.state);
+    expect(prepared.ok).toBe(true);
+    expect(prepared.validation.errors).toEqual([]);
+    const rootChildren = prepared.candidate.children as Record<string, unknown>[];
+    const menu = rootChildren.find((child) => child.guid === "menu________")!;
+    const menuChildren = menu.children as Record<string, unknown>[];
+    const folder = menuChildren.find((child) => child.guid === "folderAaaaaa")!;
+    expect(folder).not.toHaveProperty("children");
+    expect(menuChildren.map((child) => child.index)).toEqual([0, 1, 2, 3, 4]);
+  });
+
+  it("allows a non-last built-in-root child deletion and prepares a valid normalized save", () => {
+    const state = makeOpsDoc();
+    const result = deleteNodes(state, ["bookmark1111"], makeEnv(state, 9000));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.state.nodes["menu________"].children).toEqual([
+      "folderAaaaaa",
+      "separator111",
+      "bookmark2222",
+      "bookmark3333",
+    ]);
+    const prepared = prepareSave(result.state);
+    expect(prepared.ok).toBe(true);
+    expect(prepared.validation.errors).toEqual([]);
+    const rootChildren = prepared.candidate.children as Record<string, unknown>[];
+    expect(rootChildren.map((child) => child.index)).toEqual([0, 1, 2, 3]);
+    const menu = rootChildren.find((child) => child.guid === "menu________")!;
+    const menuChildren = menu.children as Record<string, unknown>[];
+    expect(menuChildren.map((child) => child.guid)).toEqual([
+      "folderAaaaaa",
+      "separator111",
+      "bookmark2222",
+      "bookmark3333",
+    ]);
+    expect(menuChildren.map((child) => child.index)).toEqual([0, 1, 2, 3]);
+  });
+
+  it("returns the original state for every rejected plan without reading the clock", () => {
+    const state = makeOpsDoc();
+    const before = JSON.stringify(state);
+    let nowCalls = 0;
+    const env: OperationEnv = {
+      ...makeEnv(state),
+      now: () => {
+        nowCalls += 1;
+        return 9000;
+      },
+    };
+    const rejected = [
+      [],
+      ["missingnode1"],
+      ["menu________"],
+      ["menu________", "bookmark1111"],
+      ["unfiledbm111"],
+      ["bookmark1111", "unfiledbm111"],
+    ];
+    for (const ids of rejected) {
+      const result = deleteNodes(state, ids, env);
+      expect(result.ok, JSON.stringify(ids)).toBe(false);
+      expect(result.changed).toBe(false);
+      expect(result.state).toBe(state);
+      expect(result.error).toEqual(expect.any(String));
+    }
+    expect(nowCalls).toBe(0);
+    expect(JSON.stringify(state)).toBe(before);
+    expect(state.nodes["menu________"].children).toContain("bookmark1111");
+    expect(state.nodes["unfiled_____"].children).toEqual(["unfiledbm111"]);
+  });
+
+  it("leaves surviving place: references and unknown-field references byte-for-byte unchanged", () => {
+    const state = makeOpsDoc();
+    const referrer = state.nodes["bookmark1111"];
+    const uri = "place:parent=folderAaaaaa&parent=bookmarkA111&queryType=1";
+    const unknownField = { uri: "place:parent=folderAaaaaa", keep: ["&", "<"] };
+    const modified: DocumentState = {
+      ...state,
+      nodes: {
+        ...state.nodes,
+        "bookmark1111": {
+          ...referrer,
+          raw: { ...referrer.raw, uri, unknownField },
+        },
+      },
+    };
+    const result = deleteNodes(modified, ["folderAaaaaa"], makeEnv(modified, 9000));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.state.nodes["bookmark1111"].raw.uri).toBe(uri);
+    expect(result.state.nodes["bookmark1111"].raw.unknownField).toEqual(unknownField);
+    expect(modified.nodes["bookmark1111"].raw.uri).toBe(uri);
   });
 });
 })

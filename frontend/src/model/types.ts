@@ -108,5 +108,6 @@ export interface OperationResult {
   error?: string;
   warnings?: string[];
   insertedIds?: NodeId[];
+  removedIds?: NodeId[];
   destinationParentId?: NodeId;
 }
