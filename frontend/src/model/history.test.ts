@@ -3,7 +3,7 @@ import type { DocumentState, OperationEnv } from "./types";
 import { loadPlacesBackup, serializeDocument } from "../schema/places/adapter";
 import { createOperationEnv } from "../schema/places/identity";
 import { createRichPlacesDoc } from "../schema/places/fixtures/builders";
-import { copyNodes, editNode, moveNodes } from "./operations";
+import { copyNodes, deleteNodes, editNode, moveNodes } from "./operations";
 import { sortFolder, createTitleComparator } from "./sort";
 import {
   canRedo,
@@ -232,5 +232,103 @@ describe("undo/redo history", () => {
     history = redoHistory(history).history;
     expect(isHistoryDirty(history)).toBe(true);
     expect(history.present.nodes["aaaaaaaaaaaa"].raw.title).toBe("B");
+  });
+});
+
+describe("delete history restoration", () => {
+  it("restores exact subtree raw data, identities, order, and timestamps with saved-revision and nextId invariants", () => {
+    const initial = richState();
+    const copied = copyNodes(
+      initial,
+      ["aaaaaaaaaaaa"],
+      "toolbar_____",
+      1,
+      makeEnv(initial, 7000, "c"),
+    );
+    expect(copied.ok).toBe(true);
+    if (!copied.ok) return;
+
+    let history = createHistory(initial);
+    history = commitHistory(history, copied.state, { label: "Copy" });
+    const beforeDelete = history.present;
+    const highWater = beforeDelete.nextId;
+    expect(highWater).toBeGreaterThan(initial.nextId);
+
+    const deleted = deleteNodes(
+      beforeDelete,
+      ["ffffffffffff"],
+      makeEnv(beforeDelete, 9000),
+    );
+    expect(deleted.ok).toBe(true);
+    expect(deleted.removedIds).toEqual(["ffffffffffff", "cccccccccccc"]);
+    if (!deleted.ok) return;
+
+    const viewBefore: ViewFocus = {
+      activePane: "left",
+      panes: {
+        left: {
+          selection: ["ffffffffffff", "cccccccccccc"],
+          cursorId: "cccccccccccc",
+          restoreExpandedIds: ["ffffffffffff"],
+        },
+        right: { selection: ["eeeeeeeeeeee"], cursorId: "eeeeeeeeeeee" },
+      },
+    };
+    const viewAfter: ViewFocus = {
+      activePane: "left",
+      panes: {
+        left: { selection: ["aaaaaaaaaaaa"], cursorId: "aaaaaaaaaaaa" },
+        right: { selection: ["eeeeeeeeeeee"], cursorId: "eeeeeeeeeeee" },
+      },
+    };
+    history = commitHistory(history, deleted.state, {
+      label: "Delete",
+      viewBefore,
+      viewAfter,
+    });
+    expect(history.past[history.past.length - 1].label).toBe("Delete");
+    const afterDeleteNodes = history.present.nodes;
+    const afterDeleteSerialized = serializeDocument(history.present);
+    history = markHistorySaved(history);
+    expect(isHistoryDirty(history)).toBe(false);
+
+    const undone = undoHistory(history);
+    expect(undone.view).toEqual(viewBefore);
+    expect(undone.view?.panes.left?.restoreExpandedIds).toEqual(["ffffffffffff"]);
+    expect(undone.history.present.nodes).toEqual(beforeDelete.nodes);
+    expect(serializeDocument(undone.history.present)).toBe(serializeDocument(beforeDelete));
+    expect(undone.history.present.nodes["menu________"].children).toEqual([
+      "aaaaaaaaaaaa",
+      "ssssssssssss",
+      "bbbbbbbbbbbb",
+      "ffffffffffff",
+      "dddddddddddd",
+    ]);
+    expect(undone.history.present.nodes["ffffffffffff"].raw).toEqual(
+      beforeDelete.nodes["ffffffffffff"].raw,
+    );
+    expect(undone.history.present.nodes["cccccccccccc"].raw).toEqual(
+      beforeDelete.nodes["cccccccccccc"].raw,
+    );
+    expect(undone.history.present.nodes["cccccccccccc"].raw.guid).toBe("cccccccccccc");
+    expect(undone.history.present.nodes["cccccccccccc"].raw.id).toBe(14);
+    expect(undone.history.present.nodes["cccccccccccc"].raw.lastModified).toBe(1000);
+    expect(undone.history.present.nodes["cccccccccccc"].raw.unknownField).toEqual({
+      nested: [1, 2, 3],
+    });
+    expect(undone.history.present.nextId).toBe(highWater);
+    expect(isHistoryDirty(undone.history)).toBe(true);
+    expect(undone.history.present.dirty).toBe(true);
+
+    const redone = redoHistory(undone.history);
+    expect(redone.view).toEqual(viewAfter);
+    expect(redone.view?.panes.left?.restoreExpandedIds).toBeUndefined();
+    expect(redone.history.present.nodes).toEqual(afterDeleteNodes);
+    expect(serializeDocument(redone.history.present)).toBe(afterDeleteSerialized);
+    expect(redone.history.present.nodes["ffffffffffff"]).toBeUndefined();
+    expect(redone.history.present.nodes["cccccccccccc"]).toBeUndefined();
+    expect(redone.history.present.nextId).toBe(highWater);
+    expect(isHistoryDirty(redone.history)).toBe(false);
+    expect(redone.history.present.dirty).toBe(false);
   });
 });

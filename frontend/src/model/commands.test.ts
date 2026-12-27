@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createAppStore, isAppDirty } from "./store";
-import { dispatchCommand, isCommandEnabled } from "./commands";
+import { COMMAND_LABELS, dispatchCommand, isCommandEnabled } from "./commands";
+import type { PaneState } from "./types";
 import { createFakeFileProvider } from "../platform/fake";
 import {
   createValidPlacesDoc,
@@ -16,6 +17,22 @@ async function openMinimalStore() {
   await store.getState().openFile();
   store.getState().toggleExpanded("left", "menu________");
   return store;
+}
+
+function patchLeftPane(
+  store: ReturnType<typeof createAppStore>,
+  patch: Partial<PaneState>,
+): void {
+  const state = store.getState();
+  store.setState({
+    view: {
+      ...state.view,
+      panes: {
+        ...state.view.panes,
+        left: { ...state.view.panes.left, ...patch },
+      },
+    },
+  });
 }
 
 describe("clipboard and history command availability", () => {
@@ -230,5 +247,125 @@ describe("preferences command", () => {
     store.getState().closePreferences();
     expect(store.getState().preferencesOpen).toBe(false);
     expect(isCommandEnabled("preferences.open", store.getState())).toBe(true);
+  });
+});
+
+describe("delete command availability and dispatch", () => {
+  it("is disabled with no document, in repair mode, and with error-severity issues", async () => {
+    const empty = createAppStore(createFakeFileProvider());
+    expect(COMMAND_LABELS["node.delete"]).toBe("Delete");
+    expect(isCommandEnabled("node.delete", empty.getState())).toBe(false);
+    expect(dispatchCommand("node.delete", empty)).toBe(false);
+    expect(empty.getState().status).toBeNull();
+
+    const store = await openMinimalStore();
+    store.getState().selectRow("left", "sep_________");
+    const state = store.getState();
+    const doc = state.history!.present;
+    store.setState({
+      history: {
+        ...state.history!,
+        present: {
+          ...doc,
+          validation: {
+            ...doc.validation,
+            errors: [
+              {
+                id: "delete-command-test",
+                severity: "error",
+                code: "injected-error",
+                message: "Injected validation error",
+                path: "/children/0",
+              },
+            ],
+          },
+        },
+      },
+    });
+    const invalidHistory = store.getState().history;
+    const invalidView = store.getState().view;
+    expect(isCommandEnabled("node.delete", store.getState())).toBe(false);
+    expect(dispatchCommand("node.delete", store)).toBe(false);
+    expect(store.getState().history).toBe(invalidHistory);
+    expect(store.getState().view).toBe(invalidView);
+    expect(store.getState().history!.present.nodes["sep_________"]).toBeDefined();
+
+    const broken = cloneJson(createValidPlacesDoc()) as Record<string, unknown>;
+    const menu = findChild(broken, "menu________")!;
+    delete (menu.children as Record<string, unknown>[])[0].guid;
+    store.getState().loadOpenedFile({
+      path: "/virtual/delete-command-repair.json",
+      content: JSON.stringify(broken),
+      fingerprint: { size: 1, mtime: "2026-12-27T12:00:00Z", sha256: "0".repeat(64) },
+    });
+    expect(store.getState().repair).not.toBeNull();
+    expect(isCommandEnabled("node.delete", store.getState())).toBe(false);
+    expect(dispatchCommand("node.delete", store)).toBe(false);
+    expect(store.getState().repair).not.toBeNull();
+  });
+
+  it("does not fall back to the cursor for locked-only or stale-only non-empty selections", async () => {
+    const store = await openMinimalStore();
+    store.getState().selectRow("left", "KqtHyRpn9LM4");
+    store.getState().setStatus("unchanged sentinel");
+    const historyBefore = store.getState().history;
+    const statusBefore = store.getState().status;
+
+    patchLeftPane(store, {
+      selection: ["menu________"],
+      cursorId: "KqtHyRpn9LM4",
+      anchorId: "KqtHyRpn9LM4",
+    });
+    expect(isCommandEnabled("node.delete", store.getState())).toBe(false);
+    expect(dispatchCommand("node.delete", store)).toBe(false);
+    expect(store.getState().history).toBe(historyBefore);
+    expect(store.getState().status).toBe(statusBefore);
+    expect(store.getState().history!.present.nodes["KqtHyRpn9LM4"]).toBeDefined();
+
+    patchLeftPane(store, {
+      selection: ["missingnode1", "alsomissing1"],
+      cursorId: "KqtHyRpn9LM4",
+      anchorId: "KqtHyRpn9LM4",
+    });
+    expect(isCommandEnabled("node.delete", store.getState())).toBe(false);
+    expect(dispatchCommand("node.delete", store)).toBe(false);
+    expect(store.getState().history).toBe(historyBefore);
+    expect(store.getState().status).toBe(statusBefore);
+    expect(store.getState().history!.present.nodes["KqtHyRpn9LM4"]).toBeDefined();
+  });
+
+  it("dispatches the operable subset of a mixed selection instead of the cursor", async () => {
+    const store = await openMinimalStore();
+    store.getState().selectRow("left", "KqtHyRpn9LM4");
+    patchLeftPane(store, {
+      selection: ["menu________", "KqtHyRpn9LM4"],
+      cursorId: "sep_________",
+      anchorId: "sep_________",
+    });
+    expect(isCommandEnabled("node.delete", store.getState())).toBe(true);
+    expect(dispatchCommand("node.delete", store)).toBe(true);
+    const state = store.getState();
+    expect(state.history!.present.nodes["KqtHyRpn9LM4"]).toBeUndefined();
+    expect(state.history!.present.nodes["h0AbCdEfGh12"]).toBeUndefined();
+    expect(state.history!.present.nodes["sep_________"]).toBeDefined();
+    expect(state.history!.past).toHaveLength(1);
+    expect(state.history!.past[0].label).toBe("Delete");
+  });
+
+  it("uses a deletable cursor only for an empty selection and ignores pending editor errors", async () => {
+    const store = await openMinimalStore();
+    store.getState().selectRow("left", "KqtHyRpn9LM4");
+    store.getState().clearSelection("left");
+    store.getState().setPendingEditorError({
+      nodeId: "KqtHyRpn9LM4",
+      field: "title",
+      error: "pending draft error",
+    });
+    expect(store.getState().view.panes.left.selection).toEqual([]);
+    expect(store.getState().view.panes.left.cursorId).toBe("KqtHyRpn9LM4");
+    expect(isCommandEnabled("node.delete", store.getState())).toBe(true);
+    expect(dispatchCommand("node.delete", store)).toBe(true);
+    expect(store.getState().history!.present.nodes["KqtHyRpn9LM4"]).toBeUndefined();
+    expect(store.getState().pendingEditorError).toBeNull();
   });
 });

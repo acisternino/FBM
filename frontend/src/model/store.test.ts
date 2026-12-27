@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createAppStore, isAppDirty } from "./store";
+import type { DocumentState, PaneState } from "./types";
 import { getVisibleRows } from "./selection";
 import {
   createFakeFileProvider,
@@ -20,11 +21,16 @@ import {
   findChild,
   cloneJson,
   createValidPlacesDoc,
+  makeBookmark,
+  makeFolder,
 } from "../schema/places/fixtures/builders";
-import { copyNodes, editNode } from "./operations";
+import { copyNodes, deleteNodes, editNode } from "./operations";
 import { createOperationEnv } from "../schema/places/identity";
 import { commitHistory } from "./history";
 import { DEFAULT_PREFERENCES, serializePreferences, type Preferences } from "./preferences";
+import { DELETE_CONFIRM_THRESHOLD } from "./delete";
+import { deleteUndoShortcut } from "./deletePresentation";
+import { isMacPlatform } from "../keys/platform";
 
 async function openStore(provider = createFakeFileProvider()) {
   const store = createAppStore(provider);
@@ -38,6 +44,145 @@ function openedFile(content: string, path = "/virtual/custom.json") {
     content,
     fingerprint: { size: content.length, mtime: "2026-12-26T12:00:00Z", sha256: "0".repeat(64) },
   };
+}
+
+function deleteFixtureGuid(id: number): string {
+  return `d${String(id).padStart(11, "0")}`;
+}
+
+const DELETE_TARGET = deleteFixtureGuid(100);
+const DELETE_NESTED = deleteFixtureGuid(101);
+const DELETE_LEAF_A = deleteFixtureGuid(102);
+const DELETE_LEAF_B = deleteFixtureGuid(103);
+const DELETE_BEFORE = deleteFixtureGuid(104);
+const DELETE_AFTER = deleteFixtureGuid(105);
+const DELETE_UNRELATED = deleteFixtureGuid(106);
+const DELETE_UNRELATED_CHILD = deleteFixtureGuid(107);
+const DELETE_MOBILE_TARGET = deleteFixtureGuid(120);
+const DELETE_MOBILE_CHILD = deleteFixtureGuid(121);
+const DELETE_MOBILE_BEFORE = deleteFixtureGuid(122);
+const DELETE_REFERRER_ONE = deleteFixtureGuid(200);
+const DELETE_REFERRER_TWO = deleteFixtureGuid(201);
+
+/** A valid Places document with a small nested delete target and surviving siblings. */
+function createDeleteFixture(targetBookmarkCount?: number): Record<string, unknown> {
+  const doc = cloneJson(createValidPlacesDoc()) as Record<string, unknown>;
+  const menu = findChild(doc, "menu________")!;
+  const targetChildren =
+    targetBookmarkCount === undefined
+      ? [
+          makeBookmark({
+            guid: DELETE_LEAF_A,
+            title: "Leaf A",
+            uri: "https://example.com/leaf-a",
+            index: 0,
+            id: 102,
+            dateAdded: 6000,
+            lastModified: 7000,
+            unknownField: { preserved: ["leaf-a"] },
+          }),
+          makeFolder({
+            guid: DELETE_NESTED,
+            title: "Nested",
+            index: 1,
+            id: 101,
+            dateAdded: 4000,
+            lastModified: 5000,
+            children: [
+              makeBookmark({
+                guid: DELETE_LEAF_B,
+                title: "Leaf B",
+                uri: "https://example.com/leaf-b",
+                index: 0,
+                id: 103,
+                dateAdded: 8000,
+                lastModified: 9000,
+              }),
+            ],
+          }),
+        ]
+      : Array.from({ length: targetBookmarkCount }, (_, index) =>
+          makeBookmark({
+            guid: deleteFixtureGuid(1000 + index),
+            title: `Bulk ${index + 1}`,
+            uri: `https://example.com/bulk/${index + 1}`,
+            index,
+            id: 1000 + index,
+          }),
+        );
+  menu.children = [
+    makeBookmark({
+      guid: DELETE_BEFORE,
+      title: "Before",
+      uri: "https://example.com/before",
+      index: 0,
+      id: 104,
+    }),
+    makeFolder({
+      guid: DELETE_TARGET,
+      title: "Delete target",
+      index: 1,
+      id: 100,
+      dateAdded: 2000,
+      lastModified: 3000,
+      unknownField: { preserved: ["target"] },
+      children: targetChildren,
+    }),
+    makeBookmark({
+      guid: DELETE_AFTER,
+      title: "After",
+      uri: "https://example.com/after",
+      index: 2,
+      id: 105,
+    }),
+    makeFolder({
+      guid: DELETE_UNRELATED,
+      title: "Unrelated",
+      index: 3,
+      id: 106,
+      children: [
+        makeBookmark({
+          guid: DELETE_UNRELATED_CHILD,
+          title: "Unrelated child",
+          uri: "https://example.com/unrelated-child",
+          index: 0,
+          id: 107,
+        }),
+      ],
+    }),
+  ];
+  return doc;
+}
+
+async function openDeleteStore(fixture = createDeleteFixture()) {
+  const store = createAppStore(
+    createFakeFileProvider({ sampleContent: JSON.stringify(fixture) }),
+  );
+  await store.getState().openFile();
+  return store;
+}
+
+function patchDeletePane(
+  store: ReturnType<typeof createAppStore>,
+  paneId: "left" | "right",
+  patch: Partial<PaneState>,
+): void {
+  const state = store.getState();
+  store.setState({
+    view: {
+      ...state.view,
+      panes: {
+        ...state.view.panes,
+        [paneId]: { ...state.view.panes[paneId], ...patch },
+      },
+    },
+  });
+}
+
+function expectDeleteDocumentEqual(actual: DocumentState, expected: DocumentState): void {
+  expect(actual.nodes).toEqual(expected.nodes);
+  expect(serializeDocument(actual)).toBe(serializeDocument(expected));
+  expect(actual.nextId).toBe(expected.nextId);
 }
 
 describe("application store", () => {
@@ -1958,5 +2103,752 @@ describe("save format preference integration", () => {
     expect(store.getState().status?.text).toBe(
       `Saved linearized copy to ${existingPath}`,
     );
+  });
+});
+
+describe("delete store confirmation and prompt lifecycle", () => {
+  it("immediately deletes 9 nodes with one Delete history entry and exact status/dirty/focus behavior", async () => {
+    const removedCount = DELETE_CONFIRM_THRESHOLD - 1;
+    const store = await openDeleteStore(createDeleteFixture(removedCount - 1));
+    store.getState().toggleExpanded("left", "menu________");
+    store.getState().selectRow("left", DELETE_TARGET);
+    const before = store.getState();
+    const shortcut = deleteUndoShortcut(isMacPlatform());
+
+    expect(store.getState().deleteSelection()).toBe(true);
+    const state = store.getState();
+    expect(state.deletePrompt).toBeNull();
+    expect(state.history).not.toBe(before.history);
+    expect(state.history!.past).toHaveLength(before.history!.past.length + 1);
+    expect(state.history!.past[state.history!.past.length - 1].label).toBe("Delete");
+    expect(state.history!.revision).toBe(before.history!.revision + 1);
+    expect(state.history!.savedRevision).toBe(before.history!.savedRevision);
+    expect(state.history!.present.dirty).toBe(true);
+    expect(isAppDirty(state)).toBe(true);
+    expect(state.status).toMatchObject({
+      text: `Deleted "Delete target" (${removedCount} nodes) — ${shortcut} to undo`,
+      kind: "info",
+    });
+    expect(state.focusTreeRequest).toBe(before.focusTreeRequest + 1);
+    expect(state.history!.present.nextId).toBe(before.history!.present.nextId);
+    expect(state.history!.present.nodes[DELETE_TARGET]).toBeUndefined();
+    expect(state.history!.present.nodes["menu________"].children).toEqual([
+      DELETE_BEFORE,
+      DELETE_AFTER,
+      DELETE_UNRELATED,
+    ]);
+    for (let index = 0; index < removedCount - 1; index += 1) {
+      expect(state.history!.present.nodes[deleteFixtureGuid(1000 + index)]).toBeUndefined();
+    }
+  });
+
+  it.each([DELETE_CONFIRM_THRESHOLD, DELETE_CONFIRM_THRESHOLD + 1])(
+    "prompts at %i removed nodes and cancel changes no document/view/history/dirty state",
+    async (removedCount) => {
+      const store = await openDeleteStore(createDeleteFixture(removedCount - 1));
+      store.getState().toggleExpanded("left", "menu________");
+      store.getState().selectRow("left", DELETE_TARGET);
+      const before = store.getState();
+
+      expect(store.getState().deleteSelection()).toBe(true);
+      const prompted = store.getState();
+      expect(prompted.deletePrompt?.topIds).toEqual([DELETE_TARGET]);
+      expect(prompted.deletePrompt?.displayedPlan.removedCount).toBe(removedCount);
+      expect(prompted.history).toBe(before.history);
+      expect(prompted.view).toBe(before.view);
+      expect(prompted.status).toBe(before.status);
+      expect(prompted.focusTreeRequest).toBe(before.focusTreeRequest);
+      expect(prompted.clipboard).toBe(before.clipboard);
+      expect(isAppDirty(prompted)).toBe(false);
+
+      store.getState().cancelDeletePrompt();
+      const cancelled = store.getState();
+      expect(cancelled.deletePrompt).toBeNull();
+      expect(cancelled.history).toBe(before.history);
+      expect(cancelled.history!.present).toBe(before.history!.present);
+      expect(cancelled.view).toBe(before.view);
+      expect(cancelled.status).toBe(before.status);
+      expect(cancelled.focusTreeRequest).toBe(before.focusTreeRequest);
+      expect(cancelled.clipboard).toBe(before.clipboard);
+      expect(isAppDirty(cancelled)).toBe(false);
+      expect(cancelled.history!.present.nodes[DELETE_TARGET]).toBeDefined();
+    },
+  );
+
+  it("confirm executes a prompted delete, clears the prompt, and restores tree focus", async () => {
+    const store = await openDeleteStore(
+      createDeleteFixture(DELETE_CONFIRM_THRESHOLD - 1),
+    );
+    store.getState().toggleExpanded("left", "menu________");
+    store.getState().selectRow("left", DELETE_TARGET);
+    expect(store.getState().deleteSelection()).toBe(true);
+    const before = store.getState();
+    expect(before.deletePrompt?.displayedPlan.removedCount).toBe(DELETE_CONFIRM_THRESHOLD);
+
+    expect(store.getState().confirmDeletePrompt()).toBe(true);
+    const state = store.getState();
+    expect(state.deletePrompt).toBeNull();
+    expect(state.history!.past).toHaveLength(before.history!.past.length + 1);
+    expect(state.history!.past[state.history!.past.length - 1].label).toBe("Delete");
+    expect(state.history!.present.nodes[DELETE_TARGET]).toBeUndefined();
+    expect(state.focusTreeRequest).toBe(before.focusTreeRequest + 1);
+    expect(isAppDirty(state)).toBe(true);
+    expect(state.status).toMatchObject({
+      text: `Deleted "Delete target" (${DELETE_CONFIRM_THRESHOLD} nodes) — ${deleteUndoShortcut(isMacPlatform())} to undo`,
+      kind: "info",
+    });
+  });
+
+  it("revalidates a stale prompt with fresh removed IDs, counts, and reference warnings", async () => {
+    const store = await openDeleteStore(
+      createDeleteFixture(DELETE_CONFIRM_THRESHOLD - 1),
+    );
+    store.getState().toggleExpanded("left", "menu________");
+    store.getState().selectRow("left", DELETE_TARGET);
+    expect(store.getState().deleteSelection()).toBe(true);
+    const displayedPlan = store.getState().deletePrompt!.displayedPlan;
+    expect(displayedPlan.removedCount).toBe(DELETE_CONFIRM_THRESHOLD);
+    expect(displayedPlan.placeReferenceCount).toBe(0);
+
+    const copied = store.getState().dropNodes(
+      "copy",
+      [DELETE_BEFORE],
+      "left",
+      "left",
+      { zone: "into", targetId: DELETE_TARGET },
+    );
+    expect(copied).toMatchObject({ ok: true, changed: true });
+    const copiedId = store.getState().view.panes.left.selection[0];
+    expect(copiedId).toBeTruthy();
+    const referenceUri = `place:parent=${DELETE_TARGET}&queryType=1`;
+    expect(store.getState().editNodeField(DELETE_AFTER, "uri", referenceUri)).toMatchObject({
+      ok: true,
+      changed: true,
+    });
+    expect(store.getState().deletePrompt?.displayedPlan).toBe(displayedPlan);
+    const beforeConfirm = store.getState();
+    const highWater = beforeConfirm.history!.present.nextId;
+
+    expect(store.getState().confirmDeletePrompt()).toBe(true);
+    const state = store.getState();
+    expect(state.deletePrompt).toBeNull();
+    expect(state.history!.present.nodes[DELETE_TARGET]).toBeUndefined();
+    expect(state.history!.present.nodes[copiedId]).toBeUndefined();
+    expect(state.history!.present.nodes[DELETE_AFTER].raw.uri).toBe(referenceUri);
+    expect(state.history!.present.nextId).toBe(highWater);
+    expect(state.history!.past).toHaveLength(beforeConfirm.history!.past.length + 1);
+    expect(state.focusTreeRequest).toBe(beforeConfirm.focusTreeRequest + 1);
+    expect(state.status).toMatchObject({
+      text: `Deleted "Delete target" (${DELETE_CONFIRM_THRESHOLD + 1} nodes) — ${deleteUndoShortcut(isMacPlatform())} to undo — Warning: 1 smart bookmark references a removed node through a place: parent query; the reference was left unchanged.`,
+      kind: "warning",
+    });
+  });
+
+  it("clears a stale prompt on revalidation failure without partial document/view/history effects", async () => {
+    const store = await openDeleteStore(
+      createDeleteFixture(DELETE_CONFIRM_THRESHOLD - 1),
+    );
+    store.getState().toggleExpanded("left", "menu________");
+    store.getState().selectRow("left", DELETE_TARGET);
+    store.getState().selectRow("left", DELETE_AFTER, { toggle: true });
+    expect(store.getState().deleteSelection()).toBe(true);
+    expect(store.getState().deletePrompt?.topIds).toEqual([DELETE_TARGET, DELETE_AFTER]);
+
+    const current = store.getState();
+    const removedAfter = deleteNodes(
+      current.history!.present,
+      [DELETE_AFTER],
+      createOperationEnv({
+        now: () => 7000,
+        nextId: current.history!.present.nextId,
+      }),
+    );
+    expect(removedAfter.ok).toBe(true);
+    store.setState({
+      history: commitHistory(current.history!, removedAfter.state, { label: "External delete" }),
+    });
+    const beforeConfirm = store.getState();
+    const dirtyBefore = isAppDirty(beforeConfirm);
+
+    expect(store.getState().confirmDeletePrompt()).toBe(false);
+    const state = store.getState();
+    expect(state.deletePrompt).toBeNull();
+    expect(state.history).toBe(beforeConfirm.history);
+    expect(state.history!.present).toBe(beforeConfirm.history!.present);
+    expect(state.view).toBe(beforeConfirm.view);
+    expect(state.clipboard).toBe(beforeConfirm.clipboard);
+    expect(state.focusTreeRequest).toBe(beforeConfirm.focusTreeRequest);
+    expect(isAppDirty(state)).toBe(dirtyBefore);
+    expect(state.history!.present.nodes[DELETE_TARGET]).toBeDefined();
+    for (let index = 0; index < DELETE_CONFIRM_THRESHOLD - 1; index += 1) {
+      expect(state.history!.present.nodes[deleteFixtureGuid(1000 + index)]).toBeDefined();
+    }
+    expect(state.history!.present.nodes[DELETE_AFTER]).toBeUndefined();
+    expect(state.status).toMatchObject({
+      text: `Delete failed: Node "${DELETE_AFTER}" not found.`,
+      kind: "error",
+    });
+  });
+
+  it("resets the prompt on open ok/repair and when repair finishes clean", async () => {
+    const fixture = createDeleteFixture(DELETE_CONFIRM_THRESHOLD - 1);
+    const store = await openDeleteStore(fixture);
+    store.getState().toggleExpanded("left", "menu________");
+    store.getState().selectRow("left", DELETE_TARGET);
+    expect(store.getState().deleteSelection()).toBe(true);
+    expect(store.getState().deletePrompt).not.toBeNull();
+
+    store.getState().loadOpenedFile(
+      openedFile(JSON.stringify(fixture), "/virtual/delete-reopened.json"),
+    );
+    expect(store.getState().repair).toBeNull();
+    expect(store.getState().history).not.toBeNull();
+    expect(store.getState().deletePrompt).toBeNull();
+
+    store.getState().toggleExpanded("left", "menu________");
+    store.getState().selectRow("left", DELETE_TARGET);
+    expect(store.getState().deleteSelection()).toBe(true);
+    const pendingPrompt = store.getState().deletePrompt!;
+    const broken = cloneJson(createValidPlacesDoc()) as Record<string, unknown>;
+    const menu = findChild(broken, "menu________")!;
+    delete (menu.children as Record<string, unknown>[])[0].guid;
+    store.getState().loadOpenedFile(
+      openedFile(JSON.stringify(broken), "/virtual/delete-repair.json"),
+    );
+    expect(store.getState().repair).not.toBeNull();
+    expect(store.getState().deletePrompt).toBeNull();
+
+    // Inject the old UI-only prompt into repair state to exercise the final
+    // repair-to-document transition directly.
+    store.setState({ deletePrompt: pendingPrompt });
+    const offer = store.getState().repair!.validation.repairOffers.find(
+      (item) => item.kind === "synthesize-missing-guid",
+    )!;
+    expect(store.getState().applyRepairOffer(offer.id)).toBe(true);
+    expect(store.getState().repair).toBeNull();
+    expect(store.getState().history).not.toBeNull();
+    expect(store.getState().deletePrompt).toBeNull();
+  });
+});
+
+describe("delete per-pane visible-row fallback", () => {
+  it("uses each pane's own pre-delete rows for next/first-surviving cursor and anchor fallback, including the inactive pane", async () => {
+    const store = await openDeleteStore();
+    patchDeletePane(store, "left", {
+      expanded: new Set(["menu________"]),
+      selection: ["menu________", DELETE_TARGET],
+      cursorId: DELETE_LEAF_B,
+      anchorId: DELETE_TARGET,
+      scrollTop: 17,
+    });
+    patchDeletePane(store, "right", {
+      expanded: new Set(["menu________", DELETE_TARGET, DELETE_NESTED]),
+      selection: [DELETE_BEFORE, DELETE_TARGET, DELETE_LEAF_B, DELETE_AFTER],
+      cursorId: DELETE_LEAF_B,
+      anchorId: DELETE_LEAF_A,
+      scrollTop: 23,
+    });
+    const beforeDoc = store.getState().history!.present;
+    expect(getVisibleRows(beforeDoc, store.getState().view.panes.left.expanded)).not.toContain(
+      DELETE_LEAF_B,
+    );
+    expect(getVisibleRows(beforeDoc, store.getState().view.panes.right.expanded)).toContain(
+      DELETE_LEAF_B,
+    );
+
+    expect(store.getState().deleteSelection()).toBe(true);
+    const state = store.getState();
+    expect(state.view.activePane).toBe("left");
+    expect(state.view.panes.left.selection).toEqual(["menu________"]);
+    // The hidden left cursor was absent from beforeVisible, so it uses the
+    // first surviving row; its visible anchor independently uses the next row.
+    expect(state.view.panes.left.cursorId).toBe("menu________");
+    expect(state.view.panes.left.anchorId).toBe(DELETE_AFTER);
+    expect(state.view.panes.left.scrollTop).toBe(17);
+    expect(state.view.panes.left.expanded).toEqual(new Set(["menu________"]));
+
+    // The same removed cursor ID was visible in the inactive right pane and
+    // therefore falls forward to After instead of using the left pane's rows.
+    expect(state.view.panes.right.selection).toEqual([DELETE_BEFORE, DELETE_AFTER]);
+    expect(state.view.panes.right.cursorId).toBe(DELETE_AFTER);
+    expect(state.view.panes.right.anchorId).toBe(DELETE_AFTER);
+    expect(state.view.panes.right.scrollTop).toBe(23);
+    expect(state.view.panes.right.expanded).toEqual(new Set(["menu________"]));
+  });
+
+  it("uses the nearest preceding survivor when a removed visible row has no next survivor", async () => {
+    const fixture = createDeleteFixture();
+    const mobile = findChild(fixture, "mobile______")!;
+    mobile.children = [
+      makeBookmark({
+        guid: DELETE_MOBILE_BEFORE,
+        title: "Mobile survivor",
+        uri: "https://example.com/mobile-survivor",
+        index: 0,
+        id: 122,
+      }),
+      makeFolder({
+        guid: DELETE_MOBILE_TARGET,
+        title: "Mobile delete target",
+        index: 1,
+        id: 120,
+        children: [
+          makeBookmark({
+            guid: DELETE_MOBILE_CHILD,
+            title: "Mobile child",
+            uri: "https://example.com/mobile-child",
+            index: 0,
+            id: 121,
+          }),
+        ],
+      }),
+    ];
+    const store = await openDeleteStore(fixture);
+    patchDeletePane(store, "left", {
+      expanded: new Set(["menu________"]),
+      selection: [DELETE_BEFORE],
+      cursorId: DELETE_BEFORE,
+      anchorId: DELETE_BEFORE,
+      scrollTop: 11,
+    });
+    patchDeletePane(store, "right", {
+      expanded: new Set(["mobile______", DELETE_MOBILE_TARGET]),
+      selection: [DELETE_MOBILE_TARGET],
+      cursorId: DELETE_MOBILE_CHILD,
+      anchorId: DELETE_MOBILE_TARGET,
+      scrollTop: 29,
+    });
+    store.getState().activatePane("right");
+    const before = store.getState();
+    const rightVisible = getVisibleRows(
+      before.history!.present,
+      before.view.panes.right.expanded,
+    );
+    expect(rightVisible[rightVisible.length - 1]).toBe(DELETE_MOBILE_CHILD);
+
+    expect(store.getState().deleteSelection()).toBe(true);
+    const state = store.getState();
+    expect(state.view.activePane).toBe("right");
+    expect(state.view.panes.right.selection).toEqual([]);
+    expect(state.view.panes.right.cursorId).toBe(DELETE_MOBILE_BEFORE);
+    expect(state.view.panes.right.anchorId).toBe(DELETE_MOBILE_BEFORE);
+    expect(state.view.panes.right.expanded.has("mobile______")).toBe(true);
+    expect(state.view.panes.right.expanded.has(DELETE_MOBILE_TARGET)).toBe(false);
+    expect(state.view.panes.right.scrollTop).toBe(29);
+    expect(state.view.panes.left).toEqual(before.view.panes.left);
+  });
+
+  it("uses null cursor/anchor fallback when the defensive pre-delete visible set has no survivor", async () => {
+    const store = await openDeleteStore();
+    const state = store.getState();
+    const doc = state.history!.present;
+    const isolatedNodes: DocumentState["nodes"] = {
+      [doc.rootId]: { ...doc.nodes[doc.rootId], children: [] },
+    };
+    for (const id of [DELETE_TARGET, DELETE_LEAF_A, DELETE_NESTED, DELETE_LEAF_B]) {
+      const node = doc.nodes[id];
+      isolatedNodes[id] = id === DELETE_TARGET ? { ...node, parentId: null } : node;
+    }
+    const isolatedDoc: DocumentState = { ...doc, nodes: isolatedNodes };
+    store.setState({
+      history: { ...state.history!, present: isolatedDoc },
+      view: {
+        activePane: "left",
+        panes: {
+          left: {
+            expanded: new Set([DELETE_TARGET, DELETE_NESTED]),
+            selection: [DELETE_TARGET],
+            cursorId: DELETE_LEAF_B,
+            anchorId: DELETE_NESTED,
+            scrollTop: 31,
+          },
+          right: {
+            expanded: new Set([DELETE_TARGET]),
+            selection: [DELETE_TARGET],
+            cursorId: DELETE_TARGET,
+            anchorId: DELETE_TARGET,
+            scrollTop: 37,
+          },
+        },
+      },
+    });
+    expect(getVisibleRows(isolatedDoc, store.getState().view.panes.left.expanded)).toEqual([]);
+    expect(getVisibleRows(isolatedDoc, store.getState().view.panes.right.expanded)).toEqual([]);
+
+    // Valid Places documents always retain built-in rows. This isolated
+    // synthetic document exercises the defensive null branch directly.
+    expect(store.getState().deleteSelection()).toBe(true);
+    const after = store.getState();
+    for (const paneId of ["left", "right"] as const) {
+      expect(after.view.panes[paneId].selection).toEqual([]);
+      expect(after.view.panes[paneId].cursorId).toBeNull();
+      expect(after.view.panes[paneId].anchorId).toBeNull();
+      expect(after.view.panes[paneId].expanded.size).toBe(0);
+    }
+    expect(after.view.panes.left.scrollTop).toBe(31);
+    expect(after.view.panes.right.scrollTop).toBe(37);
+    expect(after.view.activePane).toBe("left");
+    expect(after.history!.present.nodes[DELETE_TARGET]).toBeUndefined();
+    expect(after.history!.present.nodes[DELETE_LEAF_A]).toBeUndefined();
+    expect(after.history!.present.nodes[DELETE_NESTED]).toBeUndefined();
+    expect(after.history!.present.nodes[DELETE_LEAF_B]).toBeUndefined();
+  });
+});
+
+describe("delete undo/redo store integration", () => {
+  it("restores a selection-based folder delete in both panes with exact document data and dirty revisions", async () => {
+    const store = await openDeleteStore();
+    patchDeletePane(store, "left", {
+      expanded: new Set(["menu________"]),
+      selection: ["menu________", DELETE_TARGET],
+      cursorId: DELETE_TARGET,
+      anchorId: DELETE_TARGET,
+    });
+    patchDeletePane(store, "right", {
+      expanded: new Set(["menu________"]),
+      selection: [DELETE_BEFORE, DELETE_AFTER],
+      cursorId: DELETE_AFTER,
+      anchorId: DELETE_BEFORE,
+    });
+    const beforeDoc = store.getState().history!.present;
+    const highWater = beforeDoc.nextId;
+
+    expect(store.getState().deleteSelection()).toBe(true);
+    const deleted = store.getState();
+    const afterDeleteDoc = deleted.history!.present;
+    expect(afterDeleteDoc.nodes[DELETE_TARGET]).toBeUndefined();
+    expect(afterDeleteDoc.nodes["menu________"].children).toEqual([
+      DELETE_BEFORE,
+      DELETE_AFTER,
+      DELETE_UNRELATED,
+    ]);
+    expect(deleted.view.panes.left.selection).toEqual(["menu________"]);
+    expect(deleted.view.panes.left.cursorId).toBe(DELETE_AFTER);
+    expect(deleted.view.panes.left.anchorId).toBe(DELETE_AFTER);
+    expect(deleted.view.panes.right.selection).toEqual([DELETE_BEFORE, DELETE_AFTER]);
+    expect(deleted.view.panes.right.cursorId).toBe(DELETE_AFTER);
+    expect(deleted.view.panes.right.anchorId).toBe(DELETE_BEFORE);
+    expect(deleted.history!.past).toHaveLength(1);
+    expect(deleted.history!.future).toHaveLength(0);
+    expect(isAppDirty(deleted)).toBe(true);
+
+    store.getState().undo();
+    const undone = store.getState();
+    expectDeleteDocumentEqual(undone.history!.present, beforeDoc);
+    expect(undone.history!.present.nextId).toBe(highWater);
+    expect(undone.view.panes.left.selection).toEqual(["menu________", DELETE_TARGET]);
+    expect(undone.view.panes.left.cursorId).toBe(DELETE_TARGET);
+    expect(undone.view.panes.right.selection).toEqual([DELETE_BEFORE, DELETE_AFTER]);
+    expect(undone.view.panes.right.cursorId).toBe(DELETE_AFTER);
+    expect(undone.view.panes.left.expanded.has(DELETE_TARGET)).toBe(false);
+    expect(undone.view.panes.right.expanded.has(DELETE_TARGET)).toBe(false);
+    expect(undone.history!.past).toHaveLength(0);
+    expect(undone.history!.future).toHaveLength(1);
+    expect(isAppDirty(undone)).toBe(false);
+    expect(undone.status?.text).toBe("Undo: Delete");
+
+    store.getState().redo();
+    const redone = store.getState();
+    expectDeleteDocumentEqual(redone.history!.present, afterDeleteDoc);
+    expect(redone.history!.present.nextId).toBe(highWater);
+    expect(redone.view.panes.left.selection).toEqual(["menu________"]);
+    expect(redone.view.panes.left.cursorId).toBe(DELETE_AFTER);
+    expect(redone.view.panes.right.selection).toEqual([DELETE_BEFORE, DELETE_AFTER]);
+    expect(redone.view.panes.right.cursorId).toBe(DELETE_AFTER);
+    expect(redone.view.panes.left.expanded.has(DELETE_TARGET)).toBe(false);
+    expect(redone.view.panes.right.expanded.has(DELETE_TARGET)).toBe(false);
+    expect(redone.history!.past).toHaveLength(1);
+    expect(redone.history!.future).toHaveLength(0);
+    expect(isAppDirty(redone)).toBe(true);
+    expect(redone.status?.text).toBe("Redo: Delete");
+  });
+
+  it("restores an empty-selection cursor-fallback delete and cursor focus in both panes", async () => {
+    const store = await openDeleteStore();
+    patchDeletePane(store, "left", {
+      expanded: new Set(["menu________"]),
+      selection: [],
+      cursorId: DELETE_TARGET,
+      anchorId: DELETE_TARGET,
+    });
+    patchDeletePane(store, "right", {
+      expanded: new Set(["menu________"]),
+      selection: [],
+      cursorId: DELETE_BEFORE,
+      anchorId: DELETE_BEFORE,
+    });
+    const beforeDoc = store.getState().history!.present;
+    const highWater = beforeDoc.nextId;
+    expect(store.getState().view.panes.left.selection).toEqual([]);
+
+    expect(store.getState().deleteSelection()).toBe(true);
+    const deleted = store.getState();
+    const afterDeleteDoc = deleted.history!.present;
+    expect(deleted.view.panes.left.selection).toEqual([]);
+    expect(deleted.view.panes.left.cursorId).toBe(DELETE_AFTER);
+    expect(deleted.view.panes.left.anchorId).toBe(DELETE_AFTER);
+    expect(deleted.view.panes.right.selection).toEqual([]);
+    expect(deleted.view.panes.right.cursorId).toBe(DELETE_BEFORE);
+    expect(deleted.view.panes.right.anchorId).toBe(DELETE_BEFORE);
+
+    store.getState().undo();
+    const undone = store.getState();
+    expectDeleteDocumentEqual(undone.history!.present, beforeDoc);
+    expect(undone.history!.present.nextId).toBe(highWater);
+    expect(undone.view.panes.left.selection).toEqual([]);
+    expect(undone.view.panes.left.cursorId).toBe(DELETE_TARGET);
+    expect(undone.view.panes.right.selection).toEqual([]);
+    expect(undone.view.panes.right.cursorId).toBe(DELETE_BEFORE);
+    expect(undone.view.panes.left.expanded.has(DELETE_TARGET)).toBe(false);
+
+    store.getState().redo();
+    const redone = store.getState();
+    expectDeleteDocumentEqual(redone.history!.present, afterDeleteDoc);
+    expect(redone.history!.present.nextId).toBe(highWater);
+    expect(redone.view.panes.left.selection).toEqual([]);
+    expect(redone.view.panes.left.cursorId).toBe(DELETE_AFTER);
+    expect(redone.view.panes.right.selection).toEqual([]);
+    expect(redone.view.panes.right.cursorId).toBe(DELETE_BEFORE);
+    expect(redone.history!.present.nodes[DELETE_TARGET]).toBeUndefined();
+  });
+
+  it("re-expands only the deleted subtree containers that were expanded in each pane without rewinding unrelated expansion", async () => {
+    const store = await openDeleteStore();
+    patchDeletePane(store, "left", {
+      expanded: new Set(["menu________", DELETE_TARGET, DELETE_NESTED]),
+      selection: [DELETE_TARGET, DELETE_LEAF_B],
+      cursorId: DELETE_LEAF_B,
+      anchorId: DELETE_NESTED,
+    });
+    patchDeletePane(store, "right", {
+      expanded: new Set(["menu________", DELETE_TARGET]),
+      selection: [DELETE_BEFORE, DELETE_TARGET, DELETE_AFTER],
+      cursorId: DELETE_LEAF_A,
+      anchorId: DELETE_TARGET,
+    });
+    const beforeDoc = store.getState().history!.present;
+    const highWater = beforeDoc.nextId;
+    expect(store.getState().view.panes.left.expanded.has(DELETE_UNRELATED)).toBe(false);
+    expect(store.getState().view.panes.right.expanded.has(DELETE_UNRELATED)).toBe(false);
+
+    expect(store.getState().deleteSelection()).toBe(true);
+    const deleted = store.getState();
+    const afterDeleteDoc = deleted.history!.present;
+    expect(deleted.view.panes.left.selection).toEqual([]);
+    expect(deleted.view.panes.left.cursorId).toBe(DELETE_AFTER);
+    expect(deleted.view.panes.left.anchorId).toBe(DELETE_AFTER);
+    expect(deleted.view.panes.right.selection).toEqual([DELETE_BEFORE, DELETE_AFTER]);
+    expect(deleted.view.panes.right.cursorId).toBe(DELETE_AFTER);
+    expect(deleted.view.panes.right.anchorId).toBe(DELETE_AFTER);
+    expect(deleted.view.panes.left.expanded.has(DELETE_TARGET)).toBe(false);
+    expect(deleted.view.panes.left.expanded.has(DELETE_NESTED)).toBe(false);
+    expect(deleted.view.panes.right.expanded.has(DELETE_TARGET)).toBe(false);
+
+    // These unrelated expansions happen after Delete and must survive both
+    // undo and redo rather than being rewound to the delete-time snapshots.
+    store.getState().toggleExpanded("left", DELETE_UNRELATED);
+    store.getState().toggleExpanded("right", DELETE_UNRELATED);
+    expect(store.getState().view.panes.left.expanded.has(DELETE_UNRELATED)).toBe(true);
+    expect(store.getState().view.panes.right.expanded.has(DELETE_UNRELATED)).toBe(true);
+
+    store.getState().undo();
+    const undone = store.getState();
+    expectDeleteDocumentEqual(undone.history!.present, beforeDoc);
+    expect(undone.history!.present.nextId).toBe(highWater);
+    expect(undone.history!.present.nodes["menu________"].children).toEqual([
+      DELETE_BEFORE,
+      DELETE_TARGET,
+      DELETE_AFTER,
+      DELETE_UNRELATED,
+    ]);
+    expect(undone.history!.present.nodes[DELETE_TARGET].raw).toEqual(
+      beforeDoc.nodes[DELETE_TARGET].raw,
+    );
+    expect(undone.history!.present.nodes[DELETE_TARGET].raw.lastModified).toBe(3000);
+    expect(undone.history!.present.nodes[DELETE_LEAF_A].raw).toEqual(
+      beforeDoc.nodes[DELETE_LEAF_A].raw,
+    );
+    expect(undone.history!.present.nodes[DELETE_LEAF_A].raw.guid).toBe(DELETE_LEAF_A);
+    expect(undone.history!.present.nodes[DELETE_LEAF_A].raw.id).toBe(102);
+    expect(undone.history!.present.nodes[DELETE_LEAF_A].raw.lastModified).toBe(7000);
+    expect(undone.history!.present.nodes[DELETE_LEAF_A].raw.unknownField).toEqual({
+      preserved: ["leaf-a"],
+    });
+    expect(undone.view.panes.left.selection).toEqual([DELETE_TARGET, DELETE_LEAF_B]);
+    expect(undone.view.panes.left.cursorId).toBe(DELETE_LEAF_B);
+    expect(undone.view.panes.right.selection).toEqual([
+      DELETE_BEFORE,
+      DELETE_TARGET,
+      DELETE_AFTER,
+    ]);
+    expect(undone.view.panes.right.cursorId).toBe(DELETE_LEAF_A);
+    expect(undone.view.panes.left.expanded.has(DELETE_TARGET)).toBe(true);
+    expect(undone.view.panes.left.expanded.has(DELETE_NESTED)).toBe(true);
+    expect(undone.view.panes.right.expanded.has(DELETE_TARGET)).toBe(true);
+    expect(undone.view.panes.right.expanded.has(DELETE_NESTED)).toBe(false);
+    expect(undone.view.panes.left.expanded.has(DELETE_UNRELATED)).toBe(true);
+    expect(undone.view.panes.right.expanded.has(DELETE_UNRELATED)).toBe(true);
+
+    store.getState().redo();
+    const redone = store.getState();
+    expectDeleteDocumentEqual(redone.history!.present, afterDeleteDoc);
+    expect(redone.history!.present.nextId).toBe(highWater);
+    expect(redone.view.panes.left.selection).toEqual([]);
+    expect(redone.view.panes.left.cursorId).toBe(DELETE_AFTER);
+    expect(redone.view.panes.right.selection).toEqual([DELETE_BEFORE, DELETE_AFTER]);
+    expect(redone.view.panes.right.cursorId).toBe(DELETE_AFTER);
+    expect(redone.view.panes.left.expanded.has(DELETE_TARGET)).toBe(false);
+    expect(redone.view.panes.left.expanded.has(DELETE_NESTED)).toBe(false);
+    expect(redone.view.panes.right.expanded.has(DELETE_TARGET)).toBe(false);
+    expect(redone.view.panes.left.expanded.has(DELETE_UNRELATED)).toBe(true);
+    expect(redone.view.panes.right.expanded.has(DELETE_UNRELATED)).toBe(true);
+  });
+});
+
+describe("delete store cleanup, clipboard, and warnings", () => {
+  it("cleans pending editor/focus state and context menus only when their nodes are removed", async () => {
+    const store = await openDeleteStore();
+    store.getState().toggleExpanded("left", "menu________");
+    store.getState().selectRow("left", DELETE_TARGET);
+    store.setState({
+      pendingEditorError: {
+        nodeId: DELETE_LEAF_A,
+        field: "uri",
+        error: "removed descendant error",
+      },
+      pendingEditorDraft: { nodeId: DELETE_NESTED, field: "title" },
+      focusFieldRequest: { nodeId: DELETE_LEAF_B, field: "title", nonce: 4 },
+    });
+    expect(store.getState().openContextMenu("left", DELETE_TARGET, { x: 8, y: 9 })).toBe(true);
+    const focusBefore = store.getState().focusTreeRequest;
+
+    expect(store.getState().deleteSelection()).toBe(true);
+    const state = store.getState();
+    expect(state.pendingEditorError).toBeNull();
+    expect(state.pendingEditorDraft).toBeNull();
+    expect(state.focusFieldRequest).toBeNull();
+    expect(state.contextMenu).toBeNull();
+    expect(state.focusTreeRequest).toBe(focusBefore + 1);
+  });
+
+  it("preserves pending editor/focus state and context menus for surviving nodes and reports singular status", async () => {
+    const store = await openDeleteStore();
+    store.getState().toggleExpanded("left", "menu________");
+    store.getState().selectRow("left", DELETE_BEFORE);
+    store.setState({
+      pendingEditorError: {
+        nodeId: DELETE_AFTER,
+        field: "uri",
+        error: "surviving error",
+      },
+      pendingEditorDraft: { nodeId: DELETE_TARGET, field: "title" },
+      focusFieldRequest: {
+        nodeId: DELETE_UNRELATED_CHILD,
+        field: "title",
+        nonce: 7,
+      },
+    });
+    expect(
+      store.getState().openContextMenu("left", DELETE_UNRELATED, { x: 10, y: 11 }),
+    ).toBe(true);
+    const before = store.getState();
+    const focusBefore = before.focusTreeRequest;
+
+    expect(store.getState().deleteSelection()).toBe(true);
+    const state = store.getState();
+    expect(state.history!.present.nodes[DELETE_BEFORE]).toBeUndefined();
+    expect(state.pendingEditorError).toBe(before.pendingEditorError);
+    expect(state.pendingEditorDraft).toBe(before.pendingEditorDraft);
+    expect(state.focusFieldRequest).toBe(before.focusFieldRequest);
+    expect(state.contextMenu).toBe(before.contextMenu);
+    expect(state.focusTreeRequest).toBe(focusBefore + 1);
+    expect(state.status).toMatchObject({
+      text: `Deleted "Before" (1 node) — ${deleteUndoShortcut(isMacPlatform())} to undo`,
+      kind: "info",
+    });
+  });
+
+  it("invalidates a cut clipboard when its live payload is deleted", async () => {
+    const store = await openDeleteStore();
+    store.getState().toggleExpanded("left", "menu________");
+    store.getState().selectRow("left", DELETE_TARGET);
+    expect(store.getState().cutSelection()).toBe(true);
+    expect(store.getState().clipboard).toMatchObject({
+      mode: "cut",
+      entries: [{ id: DELETE_TARGET, parentId: "menu________" }],
+    });
+
+    expect(store.getState().deleteSelection()).toBe(true);
+    expect(store.getState().history!.present.nodes[DELETE_TARGET]).toBeUndefined();
+    expect(store.getState().clipboard).toEqual({ mode: null });
+  });
+
+  it("keeps an immutable copy snapshot intact when its source subtree is deleted", async () => {
+    const store = await openDeleteStore();
+    store.getState().toggleExpanded("left", "menu________");
+    store.getState().selectRow("left", DELETE_TARGET);
+    expect(store.getState().copySelection()).toBe(true);
+    const clipboard = store.getState().clipboard;
+    expect(clipboard.mode).toBe("copy");
+    if (clipboard.mode !== "copy") return;
+    expect(clipboard.sourceIds).toEqual([DELETE_TARGET]);
+    expect(clipboard.trees[0].oldId).toBe(DELETE_TARGET);
+    expect(clipboard.trees[0].children).toHaveLength(2);
+
+    expect(store.getState().deleteSelection()).toBe(true);
+    const state = store.getState();
+    expect(state.history!.present.nodes[DELETE_TARGET]).toBeUndefined();
+    expect(state.clipboard).toBe(clipboard);
+    expect(state.clipboard.mode).toBe("copy");
+    if (state.clipboard.mode === "copy") {
+      expect(state.clipboard.sourceIds).toEqual([DELETE_TARGET]);
+      expect(state.clipboard.trees[0].raw.guid).toBe(DELETE_TARGET);
+      expect(state.clipboard.trees[0].raw.unknownField).toEqual({ preserved: ["target"] });
+      expect(state.clipboard.trees[0].children).toHaveLength(2);
+    }
+  });
+
+  it("uses exact plural warning status and leaves surviving place references byte-for-byte unchanged", async () => {
+    const fixture = createDeleteFixture();
+    const firstUri = `place:parent=${DELETE_TARGET}&parent=${DELETE_TARGET}&queryType=1`;
+    const secondUri = `PLACE:?x=1&parent=${DELETE_TARGET}`;
+    const menu = findChild(fixture, "menu________")!;
+    const menuChildren = menu.children as Record<string, unknown>[];
+    menu.children = [
+      ...menuChildren,
+      makeBookmark({
+        guid: DELETE_REFERRER_ONE,
+        title: "First referrer",
+        uri: firstUri,
+        index: 4,
+        id: 200,
+      }),
+    ];
+    const toolbar = findChild(fixture, "toolbar_____")!;
+    const toolbarChildren = toolbar.children as Record<string, unknown>[];
+    toolbar.children = [
+      ...toolbarChildren,
+      makeBookmark({
+        guid: DELETE_REFERRER_TWO,
+        title: "Second referrer",
+        uri: secondUri,
+        index: 1,
+        id: 201,
+      }),
+    ];
+    const store = await openDeleteStore(fixture);
+    store.getState().toggleExpanded("left", "menu________");
+    store.getState().selectRow("left", DELETE_TARGET);
+
+    expect(store.getState().deleteSelection()).toBe(true);
+    const state = store.getState();
+    expect(state.status).toMatchObject({
+      text: `Deleted "Delete target" (4 nodes) — ${deleteUndoShortcut(isMacPlatform())} to undo — Warning: 2 smart bookmarks reference removed nodes through place: parent queries; the references were left unchanged.`,
+      kind: "warning",
+    });
+    expect(state.history!.present.nodes[DELETE_REFERRER_ONE].raw.uri).toBe(firstUri);
+    expect(state.history!.present.nodes[DELETE_REFERRER_TWO].raw.uri).toBe(secondUri);
+    expect(isAppDirty(state)).toBe(true);
+    expect(state.history!.past).toHaveLength(1);
   });
 });

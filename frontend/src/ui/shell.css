@@ -1292,6 +1292,21 @@
   filter: brightness(1.06);
 }
 
+.dialog-button.danger {
+  border-color: var(--error);
+  background: var(--error-bg);
+  color: var(--error);
+  font-weight: 600;
+}
+
+.dialog-button.danger:hover {
+  filter: brightness(0.98);
+}
+
+.delete-warning {
+  color: var(--error);
+}
+
 .modal-panel.preferences-dialog {
   width: min(500px, calc(100vw - 40px));
 }

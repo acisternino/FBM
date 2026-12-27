@@ -20,6 +20,7 @@ export type CommandId =
   | "clipboard.copy"
   | "clipboard.paste"
   | "node.edit"
+  | "node.delete"
   | "contextMenu.open"
   | "pane.next"
   | "pane.prev"
@@ -73,6 +74,7 @@ export const SHORTCUT_SPECS: Partial<Record<CommandId, ShortcutSpec>> = {
   "clipboard.cut": { key: "X", primary: true },
   "clipboard.paste": { key: "V", primary: true },
   "node.edit": { key: "F2" },
+  "node.delete": { key: "Delete" },
   "contextMenu.open": { key: "F10", shift: true },
   "tree.selectAll": { key: "A", primary: true },
   "tree.reorderUp": { key: "ArrowUp", alt: true },
@@ -227,6 +229,10 @@ export function resolveKeyCommand(
       return resolution("tree.right", event, false);
     case "Enter":
       return resolution("tree.expandCollapse", event, false);
+    case "Delete":
+      return resolution("node.delete", event, false);
+    case "Backspace":
+      return isMac ? resolution("node.delete", event, false) : null;
     case "Escape":
       return resolution("tree.clearSelection", event, false);
     case " ":

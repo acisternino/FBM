@@ -11,6 +11,7 @@ import {
 } from "./history";
 import { isCutClipboardValid } from "./clipboard";
 import { isAppDirty } from "./store";
+import { resolveDeleteTargets } from "./delete";
 
 export interface CommandDescriptor {
   id: CommandId;
@@ -32,6 +33,7 @@ export const COMMAND_LABELS: Record<CommandId, string> = {
   "clipboard.copy": "Copy",
   "clipboard.paste": "Paste",
   "node.edit": "Edit properties",
+  "node.delete": "Delete",
   "contextMenu.open": "Context menu",
   "pane.next": "Next pane",
   "pane.prev": "Previous pane",
@@ -115,6 +117,11 @@ export function isCommandEnabled(id: CommandId, state: AppStoreState): boolean {
       const targets = getCommandTargets(doc, state.view.panes[state.view.activePane]);
       return targets.editNodeId !== null;
     }
+    case "node.delete": {
+      if (!hasDoc || !doc || hasErrors) return false;
+      const activePane = state.view.panes[state.view.activePane];
+      return resolveDeleteTargets(doc, activePane).length > 0;
+    }
     case "pane.next":
     case "pane.prev":
       return true;
@@ -191,6 +198,9 @@ export function dispatchCommand(
       return true;
     case "node.edit":
       state.focusTitleField();
+      return true;
+    case "node.delete":
+      state.deleteSelection();
       return true;
     case "pane.next":
     case "pane.prev":

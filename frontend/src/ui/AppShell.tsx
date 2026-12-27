@@ -7,6 +7,7 @@ import { onCloseRequested, setWindowTitle } from "../platform";
 import { TreeDndProvider } from "../dnd/TreeDndContext";
 import { AboutDialog } from "./AboutDialog";
 import { ContextMenu } from "./ContextMenu";
+import { DeleteConfirmDialog } from "./DeleteConfirmDialog";
 import { PreferencesDialog } from "./PreferencesDialog";
 import { SaveConflictDialog } from "./SaveConflictDialog";
 import { UnsavedDialog } from "./UnsavedDialog";
@@ -22,6 +23,7 @@ export function AppShell() {
   const preferencesOpen = useAppStore((s) => s.preferencesOpen);
   const unsavedPrompt = useAppStore((s) => s.unsavedPrompt);
   const saveConflict = useAppStore((s) => s.saveConflict);
+  const deletePrompt = useAppStore((s) => s.deletePrompt);
   const status = useAppStore((s) => s.status);
   const filePath = useAppStore(
     (s) => s.history?.present.filePath ?? s.repair?.filePath ?? null,
@@ -58,7 +60,8 @@ export function AppShell() {
         state.aboutOpen ||
         state.preferencesOpen ||
         state.unsavedPrompt ||
-        state.saveConflict
+        state.saveConflict ||
+        state.deletePrompt
       ) {
         return;
       }
@@ -78,6 +81,7 @@ export function AppShell() {
       const treeCommand =
         resolution.command.startsWith("tree.") ||
         resolution.command === "node.edit" ||
+        resolution.command === "node.delete" ||
         resolution.command === "contextMenu.open" ||
         resolution.command === "pane.next" ||
         resolution.command === "pane.prev";
@@ -88,6 +92,11 @@ export function AppShell() {
           target === document.documentElement ||
           target === null;
         if (!inTree) return;
+      }
+
+      if (resolution.command === "node.delete" && event.repeat) {
+        event.preventDefault();
+        return;
       }
 
       const enabled = isCommandEnabled(resolution.command, state);
@@ -104,7 +113,8 @@ export function AppShell() {
         if (
           resolution.primary ||
           resolution.command.startsWith("file.") ||
-          resolution.command === "contextMenu.open"
+          resolution.command === "contextMenu.open" ||
+          resolution.command === "node.delete"
         ) {
           event.preventDefault();
         }
@@ -132,6 +142,15 @@ export function AppShell() {
       {saveConflict ? <SaveConflictDialog /> : unsavedPrompt ? <UnsavedDialog /> : null}
       {aboutOpen && <AboutDialog />}
       {preferencesOpen && <PreferencesDialog />}
+      {deletePrompt && (
+        <DeleteConfirmDialog
+          plan={deletePrompt.displayedPlan}
+          onCancel={() => store.getState().cancelDeletePrompt()}
+          onConfirm={() => {
+            store.getState().confirmDeletePrompt();
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -11,6 +11,7 @@ import {
   createRichPlacesDoc,
   createValidPlacesDoc,
   findChild,
+  makeBookmark,
   makeOpaque,
   makeSeparator,
 } from "../schema/places/fixtures/builders";
@@ -860,6 +861,179 @@ describe("Milestone 3 application shell", () => {
     expect(css).not.toMatch(/font-size: 13px/);
     expect(css).not.toMatch(/https?:\/\//);
     expect(MINIMAL_PLACES_BACKUP_JSON).toContain("root________");
+  });
+});
+
+describe("Delete operation", () => {
+  function largeDeleteProvider() {
+    const doc = cloneJson(createRichPlacesDoc()) as Record<string, unknown>;
+    const menu = findChild(doc, "menu________")!;
+    const folder = findChild(menu, "ffffffffffff")!;
+    const referrer = findChild(menu, "aaaaaaaaaaaa")!;
+    referrer.uri = "place:parent=ffffffffffff&queryType=1";
+    const children = folder.children as unknown[];
+    for (let index = 0; index < 9; index += 1) {
+      children.push(
+        makeBookmark({
+          guid: `bulk${String(index).padStart(8, "0")}`,
+          title: `Bulk ${index}`,
+          uri: `https://example.com/bulk-${index}`,
+          index: children.length,
+          id: 100 + index,
+        }),
+      );
+    }
+    return createFakeFileProvider({ sampleContent: JSON.stringify(doc) });
+  }
+
+  async function openLargeDeleteApp(user: ReturnType<typeof userEvent.setup>) {
+    render(<App provider={largeDeleteProvider()} />);
+    await screen.findByTestId("app-shell");
+    await user.click(screen.getByTestId("toolbar-open"));
+    await waitFor(() => expect(screen.getByTestId("status-message")).toHaveTextContent("Opened"));
+  }
+
+  async function requestLargeDelete(user: ReturnType<typeof userEvent.setup>) {
+    if (!screen.queryByTestId("tree-row-left-ffffffffffff")) {
+      expandLeft(user, "menu________");
+    }
+    if (!screen.queryByTestId("tree-row-left-cccccccccccc")) {
+      expandLeft(user, "ffffffffffff");
+    }
+    selectRow("left", "ffffffffffff");
+    const tree = screen.getByTestId("pane-left").querySelector('[role="tree"]') as HTMLElement;
+    tree.focus();
+    fireEvent.keyDown(tree, { key: "Delete" });
+    await screen.findByTestId("delete-confirm-dialog");
+    return tree;
+  }
+
+  it("suppresses repeated Delete, immediately deletes a small subtree and undoes it", async () => {
+    const user = userEvent.setup();
+    await openMinimalApp(user);
+    expandLeft(user, "menu________");
+    expandLeft(user, "KqtHyRpn9LM4");
+    selectRow("left", "KqtHyRpn9LM4");
+    const tree = screen.getByTestId("pane-left").querySelector('[role="tree"]') as HTMLElement;
+    tree.focus();
+
+    fireEvent.keyDown(tree, { key: "Delete", repeat: true });
+    expect(screen.getByTestId("tree-row-left-KqtHyRpn9LM4")).toBeInTheDocument();
+    fireEvent.keyDown(tree, { key: "Delete", repeat: false });
+    expect(screen.queryByTestId("tree-row-left-KqtHyRpn9LM4")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("tree-row-left-h0AbCdEfGh12")).not.toBeInTheDocument();
+    expect(screen.getByTestId("status-message").textContent).toBe(
+      'Deleted "Mozilla Firefox" (2 nodes) — Ctrl+Z to undo',
+    );
+    await waitFor(() => expect(tree).toHaveFocus());
+
+    fireEvent.keyDown(tree, { key: "z", ctrlKey: true });
+    expect(screen.getByTestId("tree-row-left-KqtHyRpn9LM4")).toBeInTheDocument();
+    expect(screen.getByTestId("tree-row-left-h0AbCdEfGh12")).toBeInTheDocument();
+    expect(screen.getByTestId("status-message")).toHaveTextContent("Undo: Delete");
+  });
+
+  it("blocks global keys while the large-delete dialog is open and supports every cancel path", async () => {
+    const user = userEvent.setup();
+    await openLargeDeleteApp(user);
+    const tree = await requestLargeDelete(user);
+    expect(screen.getByTestId("delete-confirm-summary")).toHaveTextContent(
+      "This will delete 1 item (11 nodes including descendants).",
+    );
+    expect(screen.getByTestId("delete-confirm-breakdown")).toHaveTextContent(
+      "Kind breakdown: 1 folder, 10 bookmarks.",
+    );
+    expect(screen.getByTestId("delete-confirm-warning")).toHaveTextContent(
+      "Warning: 1 smart bookmark references a removed node",
+    );
+    expect(screen.getByTestId("delete-cancel")).toHaveFocus();
+
+    fireEvent.keyDown(window, { key: "Delete" });
+    expect(screen.getAllByTestId("delete-confirm-dialog")).toHaveLength(1);
+    expect(screen.getByTestId("tree-row-left-ffffffffffff")).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByTestId("delete-confirm-dialog"), { key: "Escape" });
+    expect(screen.queryByTestId("delete-confirm-dialog")).not.toBeInTheDocument();
+    expect(screen.getByTestId("tree-row-left-ffffffffffff")).toBeInTheDocument();
+    await waitFor(() => expect(tree).toHaveFocus());
+
+    await requestLargeDelete(user);
+    fireEvent.click(screen.getByTestId("delete-cancel"));
+    expect(screen.queryByTestId("delete-confirm-dialog")).not.toBeInTheDocument();
+    expect(screen.getByTestId("tree-row-left-ffffffffffff")).toBeInTheDocument();
+
+    await requestLargeDelete(user);
+    fireEvent.pointerDown(screen.getByTestId("delete-confirm-backdrop"));
+    expect(screen.queryByTestId("delete-confirm-dialog")).not.toBeInTheDocument();
+    expect(screen.getByTestId("tree-row-left-ffffffffffff")).toBeInTheDocument();
+  });
+
+  it("confirms a large delete with exact warning status and restored tree focus", async () => {
+    const user = userEvent.setup();
+    await openLargeDeleteApp(user);
+    const tree = await requestLargeDelete(user);
+    fireEvent.click(screen.getByTestId("delete-confirm"));
+    expect(screen.queryByTestId("delete-confirm-dialog")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("tree-row-left-ffffffffffff")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("tree-row-left-cccccccccccc")).not.toBeInTheDocument();
+    expect(screen.getByTestId("tree-row-left-aaaaaaaaaaaa")).toBeInTheDocument();
+    expect(screen.getByTestId("status-message").textContent).toBe(
+      'Deleted "File 2" (11 nodes) — Ctrl+Z to undo — Warning: 1 smart bookmark references a removed node through a place: parent query; the reference was left unchanged.',
+    );
+    await waitFor(() => expect(tree).toHaveFocus());
+  });
+
+  it("does not delete from text inputs or with modified Delete shortcuts", async () => {
+    const user = userEvent.setup();
+    await openRichApp(user);
+    expandLeft(user, "menu________");
+    selectRow("left", "aaaaaaaaaaaa");
+    const input = screen.getByTestId("inspector-title");
+    input.focus();
+    fireEvent.keyDown(input, { key: "Delete" });
+    expect(input).toHaveValue("Zebra");
+    expect(screen.getByTestId("tree-row-left-aaaaaaaaaaaa")).toBeInTheDocument();
+
+    const tree = screen.getByTestId("pane-left").querySelector('[role="tree"]') as HTMLElement;
+    tree.focus();
+    fireEvent.keyDown(tree, { key: "Delete", shiftKey: true });
+    fireEvent.keyDown(tree, { key: "Delete", ctrlKey: true });
+    fireEvent.keyDown(tree, { key: "Delete", altKey: true });
+    expect(screen.getByTestId("tree-row-left-aaaaaaaaaaaa")).toBeInTheDocument();
+  });
+
+  it("keeps locked-only selections unchanged and prevents the disabled Delete default", async () => {
+    const user = userEvent.setup();
+    await openMinimalApp(user);
+    selectRow("left", "menu________");
+    const tree = screen.getByTestId("pane-left").querySelector('[role="tree"]') as HTMLElement;
+    tree.focus();
+    expect(fireEvent.keyDown(tree, { key: "Delete" })).toBe(false);
+    expect(screen.getByTestId("tree-row-left-menu________")).toBeInTheDocument();
+    expect(screen.queryByTestId("delete-confirm-dialog")).not.toBeInTheDocument();
+  });
+
+  it("accepts Backspace for tree deletion on macOS", async () => {
+    const originalPlatform = Object.getOwnPropertyDescriptor(navigator, "platform");
+    Object.defineProperty(navigator, "platform", {
+      configurable: true,
+      get: () => "MacIntel",
+    });
+    try {
+      const user = userEvent.setup();
+      await openMinimalApp(user);
+      expandLeft(user, "menu________");
+      selectRow("left", "KqtHyRpn9LM4");
+      const tree = screen.getByTestId("pane-left").querySelector('[role="tree"]') as HTMLElement;
+      tree.focus();
+      fireEvent.keyDown(tree, { key: "Backspace" });
+      expect(screen.queryByTestId("tree-row-left-KqtHyRpn9LM4")).not.toBeInTheDocument();
+      expect(screen.getByTestId("status-message").textContent).toBe(
+        'Deleted "Mozilla Firefox" (2 nodes) — Cmd+Z to undo',
+      );
+    } finally {
+      if (originalPlatform) Object.defineProperty(navigator, "platform", originalPlatform);
+      else Reflect.deleteProperty(navigator, "platform");
+    }
   });
 });
 

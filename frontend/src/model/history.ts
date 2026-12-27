@@ -13,6 +13,8 @@ import type {
 export interface PaneFocus {
   selection: NodeId[];
   cursorId: NodeId | null;
+  /** Narrow expansion restoration for operations such as delete; never a full expanded-set snapshot. */
+  restoreExpandedIds?: NodeId[];
 }
 
 export interface ViewFocus {

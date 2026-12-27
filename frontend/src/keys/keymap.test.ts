@@ -42,6 +42,8 @@ describe("platform shortcuts", () => {
     expect(formatShortcut("file.saveAs", true)).toBe("⇧⌘S");
     expect(formatShortcut("file.saveAs", false)).toBe("Ctrl+Shift+S");
     expect(formatShortcut("node.edit", false)).toBe("F2");
+    expect(formatShortcut("node.delete", false)).toBe("Delete");
+    expect(formatShortcut("node.delete", true)).toBe("Delete");
     expect(formatShortcut("contextMenu.open", false)).toBe("Shift+F10");
     expect(formatShortcut("tree.reorderUp", false)).toBe("Alt+↑");
     expect(formatShortcut("tree.reorderUp", true)).toBe("⌥↑");
@@ -128,6 +130,24 @@ describe("resolveKeyCommand", () => {
     expect(resolveKeyCommand(key("ArrowDown", { altKey: true }), pc)?.command).toBe(
       "tree.reorderDown",
     );
+  });
+
+  it("maps plain Delete and macOS tree Backspace only", () => {
+    expect(resolveKeyCommand(key("Delete"), pc)?.command).toBe("node.delete");
+    expect(resolveKeyCommand(key("Delete"), mac)?.command).toBe("node.delete");
+    expect(resolveKeyCommand(key("Backspace"), mac)?.command).toBe("node.delete");
+    expect(resolveKeyCommand(key("Backspace"), pc)).toBeNull();
+    expect(resolveKeyCommand(key("Delete", { shiftKey: true }), pc)).toBeNull();
+    expect(resolveKeyCommand(key("Delete", { ctrlKey: true }), pc)).toBeNull();
+    expect(resolveKeyCommand(key("Delete", { metaKey: true }), mac)).toBeNull();
+    expect(resolveKeyCommand(key("Delete", { altKey: true }), pc)).toBeNull();
+    expect(resolveKeyCommand(key("Backspace", { shiftKey: true }), mac)).toBeNull();
+    expect(
+      resolveKeyCommand(key("Delete"), { isMac: false, inTextInput: true }),
+    ).toBeNull();
+    expect(
+      resolveKeyCommand(key("Backspace"), { isMac: true, inTextInput: true }),
+    ).toBeNull();
   });
 
   it("restricts text-input focus to Enter commit and Esc cancel", () => {

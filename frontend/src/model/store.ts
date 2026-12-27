@@ -41,6 +41,7 @@ import {
 } from "./selection";
 import {
   applyDrop,
+  deleteNodes,
   editNode as editNodeOperation,
   moveNodes,
   type NodeEditPatch,
@@ -51,7 +52,15 @@ import {
   sortFolder as sortFolderOperation,
 } from "./sort";
 import type { DropMode, DropTarget } from "./dnd";
+import {
+  DELETE_CONFIRM_THRESHOLD,
+  planDelete,
+  resolveDeleteTargets,
+  type DeletePlan,
+} from "./delete";
+import { deleteStatusMessage } from "./deletePresentation";
 import { isExtraRootSubtree } from "./guards";
+import { isMacPlatform } from "../keys/platform";
 import {
   copySelection as buildCopyClipboard,
   createClipboard,
@@ -174,6 +183,11 @@ export interface SaveConflictPromptState {
   currentFingerprint?: FileFingerprint | null;
 }
 
+export interface DeletePromptState {
+  topIds: NodeId[];
+  displayedPlan: DeletePlan;
+}
+
 export interface ContextMenuState {
   paneId: PaneId;
   targetId: NodeId;
@@ -200,6 +214,7 @@ export interface AppStoreState {
   focusFieldRequest: FocusFieldRequest | null;
   unsavedPrompt: UnsavedPromptState | null;
   saveConflict: SaveConflictPromptState | null;
+  deletePrompt: DeletePromptState | null;
   aboutOpen: boolean;
   preferences: Preferences;
   preferencesOpen: boolean;
@@ -255,6 +270,9 @@ export interface AppStoreState {
   cutSelection(): boolean;
   copySelection(): boolean;
   pasteClipboard(): boolean;
+  deleteSelection(): boolean;
+  confirmDeletePrompt(): boolean;
+  cancelDeletePrompt(): void;
   editNodeField(nodeId: NodeId, field: EditableField, value: unknown): EditFieldResult;
   setPendingEditorError(error: PendingEditorError | null): void;
   setPendingEditorDraft(draft: { nodeId: NodeId; field: EditableField } | null): void;
@@ -316,12 +334,18 @@ function applyViewFocus(doc: DocumentState, view: ViewState, focus: ViewFocus): 
       if (!paneFocus) continue; // unaffected pane keeps its current view state
       const pane = draft.panes[paneId];
       const expanded = new Set<NodeId>(pane.expanded);
-      for (const id of paneFocus.selection) {
+      const expandAncestors = (id: NodeId) => {
         let parent = doc.nodes[id]?.parentId ?? null;
         while (parent && parent !== doc.rootId) {
           expanded.add(parent);
           parent = doc.nodes[parent]?.parentId ?? null;
         }
+      };
+      for (const id of paneFocus.selection) expandAncestors(id);
+      if (paneFocus.cursorId) expandAncestors(paneFocus.cursorId);
+      for (const id of paneFocus.restoreExpandedIds ?? []) {
+        expanded.add(id);
+        expandAncestors(id);
       }
       const reconciledExpanded = new Set<NodeId>();
       for (const id of expanded) {
@@ -376,6 +400,46 @@ function reconcileViewWithDoc(doc: DocumentState, view: ViewState): ViewState {
       right: reconcilePaneState(doc, view.panes.right, view.panes.right.expanded),
     },
   };
+}
+
+function deletedRowFallback(
+  beforeVisible: readonly NodeId[],
+  removedIds: ReadonlySet<NodeId>,
+  id: NodeId | null,
+): NodeId | null {
+  if (id === null || !removedIds.has(id)) return id;
+  const oldIndex = beforeVisible.indexOf(id);
+  if (oldIndex >= 0) {
+    for (let index = oldIndex + 1; index < beforeVisible.length; index += 1) {
+      const candidate = beforeVisible[index];
+      if (!removedIds.has(candidate)) return candidate;
+    }
+    for (let index = oldIndex - 1; index >= 0; index -= 1) {
+      const candidate = beforeVisible[index];
+      if (!removedIds.has(candidate)) return candidate;
+    }
+  }
+  return beforeVisible.find((candidate) => !removedIds.has(candidate)) ?? null;
+}
+
+function reconcilePaneAfterDelete(
+  beforeDoc: DocumentState,
+  afterDoc: DocumentState,
+  pane: PaneState,
+  removedIds: ReadonlySet<NodeId>,
+): PaneState {
+  const beforeVisible = getVisibleRows(beforeDoc, pane.expanded);
+  const expanded = new Set(
+    [...pane.expanded].filter((id) => !removedIds.has(id)),
+  );
+  const selection = pane.selection.filter((id) => !removedIds.has(id));
+  const cursorId = deletedRowFallback(beforeVisible, removedIds, pane.cursorId);
+  const anchorId = deletedRowFallback(beforeVisible, removedIds, pane.anchorId);
+  return reconcilePaneState(
+    afterDoc,
+    { ...pane, expanded, selection, cursorId, anchorId },
+    expanded,
+  );
 }
 
 export function createAppStore(provider: FileProvider) {
@@ -554,6 +618,7 @@ export function createAppStore(provider: FileProvider) {
         view: createInitialViewState(),
         clipboard: createClipboard(),
         contextMenu: null,
+        deletePrompt: null,
         pendingEditorError: null,
         focusFieldRequest: null,
         inspectorOpen: true,
@@ -629,6 +694,7 @@ export function createAppStore(provider: FileProvider) {
           focusFieldRequest: null,
           unsavedPrompt: null,
           saveConflict: null,
+          deletePrompt: null,
           inspectorOpen: true,
           persistentStatus: null,
           focusTreeRequest: get().focusTreeRequest + 1,
@@ -659,6 +725,7 @@ export function createAppStore(provider: FileProvider) {
           focusFieldRequest: null,
           unsavedPrompt: null,
           saveConflict: null,
+          deletePrompt: null,
           inspectorOpen: true,
           persistentStatus: `Repair mode — ${count} error${count === 1 ? "" : "s"}`,
           focusTreeRequest: get().focusTreeRequest + 1,
@@ -711,6 +778,95 @@ export function createAppStore(provider: FileProvider) {
       });
     };
 
+    const commitDeletePlan = (plan: DeletePlan): boolean => {
+      const state = get();
+      const beforeDoc = presentDoc();
+      if (
+        !beforeDoc ||
+        state.repair ||
+        !state.history ||
+        beforeDoc.validation.errors.length > 0
+      ) {
+        set({ deletePrompt: null });
+        return false;
+      }
+      const env = createOperationEnv({
+        now: () => Date.now() * 1000,
+        nextId: beforeDoc.nextId,
+      });
+      const result = deleteNodes(beforeDoc, plan.topIds, env);
+      if (!result.ok || !result.changed) {
+        set({
+          deletePrompt: null,
+          status: nextStatus(
+            `Delete failed: ${result.error ?? "Nothing to delete."}`,
+            "error",
+          ),
+        });
+        return false;
+      }
+
+      const nextDoc = result.state;
+      const removedIds = new Set(result.removedIds ?? plan.removedIds);
+      const viewBefore = snapshotViewFocus(state.view);
+      for (const paneId of ["left", "right"] as const) {
+        const paneFocus = viewBefore.panes[paneId];
+        if (!paneFocus) continue;
+        paneFocus.restoreExpandedIds = [...state.view.panes[paneId].expanded].filter(
+          (id) => removedIds.has(id),
+        );
+      }
+      const nextView: ViewState = {
+        activePane: state.view.activePane,
+        panes: {
+          left: reconcilePaneAfterDelete(
+            beforeDoc,
+            nextDoc,
+            state.view.panes.left,
+            removedIds,
+          ),
+          right: reconcilePaneAfterDelete(
+            beforeDoc,
+            nextDoc,
+            state.view.panes.right,
+            removedIds,
+          ),
+        },
+      };
+      const viewAfter = snapshotViewFocus(nextView);
+      const history = commitHistory(state.history, nextDoc, {
+        label: "Delete",
+        viewBefore,
+        viewAfter,
+      });
+      const status = deleteStatusMessage(beforeDoc, plan, isMacPlatform());
+      set({
+        history,
+        view: nextView,
+        deletePrompt: null,
+        clipboard: reconcileClipboard(nextDoc, state.clipboard),
+        pendingEditorError:
+          state.pendingEditorError && removedIds.has(state.pendingEditorError.nodeId)
+            ? null
+            : state.pendingEditorError,
+        pendingEditorDraft:
+          state.pendingEditorDraft && removedIds.has(state.pendingEditorDraft.nodeId)
+            ? null
+            : state.pendingEditorDraft,
+        focusFieldRequest:
+          state.focusFieldRequest && removedIds.has(state.focusFieldRequest.nodeId)
+            ? null
+            : state.focusFieldRequest,
+        contextMenu:
+          state.contextMenu && removedIds.has(state.contextMenu.targetId)
+            ? null
+            : state.contextMenu,
+        focusTreeRequest: state.focusTreeRequest + 1,
+        status: nextStatus(status.text, status.kind),
+      });
+      return true;
+    };
+
     return {
       history: null,
       repair: null,
@@ -722,6 +878,7 @@ export function createAppStore(provider: FileProvider) {
       focusFieldRequest: null,
       unsavedPrompt: null,
       saveConflict: null,
+      deletePrompt: null,
       aboutOpen: false,
       preferences: DEFAULT_PREFERENCES,
       preferencesOpen: false,
@@ -1580,6 +1737,66 @@ export function createAppStore(provider: FileProvider) {
           status: nextStatus(message),
         });
         return true;
+      },
+
+      deleteSelection() {
+        const state = get();
+        const doc = presentDoc();
+        if (
+          !doc ||
+          state.repair ||
+          !state.history ||
+          doc.validation.errors.length > 0
+        ) {
+          return false;
+        }
+        const pane = state.view.panes[state.view.activePane];
+        const targetIds = resolveDeleteTargets(doc, pane);
+        if (targetIds.length === 0) return false;
+        const result = planDelete(doc, targetIds);
+        if (!result.ok) {
+          set({ status: nextStatus(`Delete failed: ${result.error}`, "error") });
+          return false;
+        }
+        if (result.removedCount >= DELETE_CONFIRM_THRESHOLD) {
+          set({
+            deletePrompt: {
+              topIds: [...result.topIds],
+              displayedPlan: result,
+            },
+          });
+          return true;
+        }
+        return commitDeletePlan(result);
+      },
+
+      confirmDeletePrompt() {
+        const state = get();
+        const prompt = state.deletePrompt;
+        const doc = presentDoc();
+        if (
+          !prompt ||
+          !doc ||
+          state.repair ||
+          !state.history ||
+          doc.validation.errors.length > 0
+        ) {
+          set({ deletePrompt: null });
+          return false;
+        }
+        const result = planDelete(doc, prompt.topIds);
+        if (!result.ok) {
+          set({
+            deletePrompt: null,
+            status: nextStatus(`Delete failed: ${result.error}`, "error"),
+          });
+          return false;
+        }
+        return commitDeletePlan(result);
+      },
+
+      cancelDeletePrompt() {
+        if (get().deletePrompt) set({ deletePrompt: null });
       },
 
       editNodeField(nodeId, field, value) {
