@@ -4,7 +4,8 @@
  *
  * Generates representative saved outputs from the actual FBM schema/model/save
  * pipeline (edit, move, copy with rewritten place: ref, folder sort with
- * separators, repaired document, linearized single-line save), restores each
+ * separators, repaired document, linearized single-line save, delete with a
+ * surviving dangling place: ref), restores each
  * into a fresh disposable headless Firefox profile via Marionette chrome APIs,
  * exports the restored tree back out of Firefox, and verifies the imported
  * semantics.
@@ -600,6 +601,81 @@ async function main() {
         assert(
           found.node.tags === "acceptance,linearized",
           `linearized tags mismatch: ${found.node.tags}`,
+        );
+      },
+    });
+  }
+
+  // 7. Delete a folder subtree while a surviving external bookmark retains a
+  //    dangling place:parent=<deleted-guid> query. Verify Firefox accepts the
+  //    output and preserves that reference byte-for-byte on re-export.
+  {
+    const doc = loadFreshDoc();
+    const folder = Object.values(doc.nodes).find((node) => {
+      if (node.kind !== "folder" || node.children.length === 0) return false;
+      if (node.id === doc.rootId || adapter.isBuiltinFolderGuid(node.id)) return false;
+      const parent = node.parentId ? doc.nodes[node.parentId] : null;
+      return (
+        parent &&
+        parent.id !== doc.rootId &&
+        !adapter.isBuiltinFolderGuid(parent.id) &&
+        parent.children.length > 1
+      );
+    });
+    assert(folder, "no nested normal folder with siblings found for delete acceptance");
+
+    const removedIds = [];
+    const collect = (id) => {
+      removedIds.push(id);
+      for (const childId of doc.nodes[id]?.children ?? []) collect(childId);
+    };
+    collect(folder.id);
+    const removedSet = new Set(removedIds);
+    const referrer = Object.values(doc.nodes).find(
+      (node) => node.kind === "bookmark" && !removedSet.has(node.id),
+    );
+    assert(referrer, "no surviving external bookmark found for delete acceptance");
+
+    const danglingUri = `place:parent=${folder.id}&queryType=1`;
+    const edited = operations.editNode(
+      doc,
+      referrer.id,
+      { uri: danglingUri },
+      makeEnv(doc),
+    );
+    assert(edited.ok && edited.changed, `delete place edit failed: ${edited.error}`);
+    const deleted = operations.deleteNodes(
+      edited.state,
+      [folder.id],
+      makeEnv(edited.state),
+    );
+    assert(deleted.ok && deleted.changed, `delete failed: ${deleted.error}`);
+    assert(
+      removedIds.every((id) => !deleted.state.nodes[id]),
+      "deleted subtree remains in the model",
+    );
+    assert(
+      deleted.removedIds?.length === removedIds.length,
+      "delete operation returned an unexpected removed-ID count",
+    );
+
+    const prepared = adapter.prepareSave(deleted.state);
+    assert(prepared.ok, "delete candidate invalid");
+    const outputPath = path.join(workDir, "07-delete-place-ref.json");
+    fs.writeFileSync(outputPath, prepared.text);
+    cases.push({
+      name: "delete-with-dangling-place-ref",
+      inputPath: outputPath,
+      expectedNodeCount: Object.keys(deleted.state.nodes).length,
+      verify(exportedRoot) {
+        for (const id of removedIds) {
+          assert(!findBookmark(exportedRoot, id), `deleted node ${id} returned after Firefox restore`);
+        }
+        const surviving = findBookmark(exportedRoot, referrer.id);
+        assert(surviving, `external place referrer ${referrer.id} missing after Firefox restore`);
+        assert(
+          surviving.node.uri === danglingUri,
+          `dangling place URI changed: ${surviving.node.uri}`,
         );
       },
     });

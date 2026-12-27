@@ -2,11 +2,12 @@
 
 > **Status:** Historical acceptance record, not a current cross-OS release
 > certification. The original automated results used a local 5,190-node fixture.
-> All six Firefox cases were rerun successfully on 2026-12-26 with the tracked
+> All six original Firefox cases were rerun successfully on 2026-12-26; all
+> seven cases, including Delete, passed again on 2026-12-27 with the tracked
 > 300-node synthetic fixture. Packaging names and hashes below are historical
 > and must be regenerated before a release. Section 4 remains a manual checklist.
 
-Date: 2026-12-26. Host used for automated checks: Fedora Linux 45 (x86_64),
+Date: 2026-12-26; Delete acceptance updated 2026-12-27. Host used for automated checks: Fedora Linux 45 (x86_64),
 Firefox 162.0.2 (`/usr/bin/firefox`), Wails v3.2.0, Go 1.27.5, Node.js 24.22.3,
 npm 11.19.1, git 2.98.0, and system Chromium 159 for Playwright (WebKit
 binaries were not installed).
@@ -29,10 +30,10 @@ uncompressed Places backup), `FIREFOX_BIN` (default `firefox`), and
 and disposable profiles under a temp directory for inspection; by default the
 temp directory is removed.
 
-The script reads its input fixture **read-only** and generates six
+The script reads its input fixture **read-only** and generates seven
 representative saved outputs through the actual FBM schema/model/save pipeline
-(`loadPlacesBackup`, `editNode`, `moveNodes`, `copyNodes`, `sortFolder`,
-`applyRepair`/`applyRawFieldEdit`, `projectToDocument`, `prepareSave`):
+(`loadPlacesBackup`, `editNode`, `moveNodes`, `copyNodes`, `deleteNodes`,
+`sortFolder`, `applyRepair`/`applyRawFieldEdit`, `projectToDocument`, `prepareSave`):
 
 1. **edit** — title (Unicode `✓ café 😀`), URI (`&` query chars) and canonical
    tag edits on a sample bookmark.
@@ -51,6 +52,11 @@ representative saved outputs through the actual FBM schema/model/save pipeline
    and saves with the Preferences **Linearized (single line)** format through
    `prepareSave(edited.state, "linearized")`; asserts compact single-line JSON
    with a trailing newline and no interior newline before restoring in Firefox.
+7. **delete-with-dangling-place-ref** — edits a surviving bookmark outside a
+   nested folder to `place:parent=<folder-guid>&queryType=1`, deletes that
+   folder subtree through `deleteNodes`, and saves through `prepareSave`.
+   Verifies deleted identities stay absent, expected counts match, and the
+   external dangling URI remains byte-for-byte unchanged after Firefox re-export.
 
 Each output is restored into a **fresh disposable headless Firefox profile**
 using Marionette chrome APIs (`MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1`):
@@ -63,10 +69,11 @@ BookmarkJSONUtils.exportToFile(exportedPath, { compress: false })
 The script then verifies the Firefox-exported tree (node count, built-in roots,
 edited values/tags, moved parent, copied folder/rewritten place URI, exact
 sorted child order with separators fixed, repaired identity/type/root marker,
-linearized saved content) and also re-runs FBM's load pipeline over the Firefox
+linearized saved content, deleted-subtree absence and unchanged dangling
+`place:` URI) and also re-runs FBM's load pipeline over the Firefox
 export.
 
-### Current synthetic-fixture results (Firefox 162.0.2, 2026-12-26)
+### Current synthetic-fixture results (Firefox 162.0.2, 2026-12-27)
 
 | Case | Input bytes | Firefox imported bookmarks | Nodes round-tripped | Result |
 |---|---:|---:|---:|---|
@@ -76,8 +83,9 @@ export.
 | sort-sections | 107,283 | 268 | 300 | PASS |
 | repaired-document | 107,339 | 268 | 300 | PASS |
 | linearized | 67,376 | 268 | 300 | PASS |
+| delete-with-dangling-place-ref | 106,517 | 267 | 298 | PASS |
 
-All six current cases passed using `testdata/bookmarks-sample.json`. The fixture
+All seven current cases passed using `testdata/bookmarks-sample.json`. The fixture
 is entirely synthetic, is read-only during the test, and requires no personal
 bookmarks file.
 
@@ -283,6 +291,12 @@ Run on real **Linux (GTK4 + WebKitGTK 6.0)**, **Windows 10/11 (WebView2)** and
 - [ ] Alt+↑/↓ reorder; Shift+click/arrows selection; expansion keys/Tab panes.
 - [ ] Folder context menu via right-click, Shift+F10 and Menu key; folders-first
       per-section sort, separators fixed, undo/redo/status summary.
+- [ ] Plain Delete removes selection/cursor targets and folder subtrees; macOS
+      tree Backspace works, text inputs/modified shortcuts are safe, repeat is
+      ignored, and undo/redo restores nodes and both panes' focus/expansion.
+- [ ] Large-delete Cancel/Esc/backdrop/confirm, focus trap/restore, exact counts,
+      D14/locked-root rejection, and non-blocking dangling `place:` warnings all
+      behave correctly; Delete is suppressed during dragging.
 
 ### Real-WebView pointer DnD (D12/§8)
 - [ ] Pointer drag threshold/preview with count badge/move-copy mode; no native
