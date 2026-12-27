@@ -1,6 +1,42 @@
 # Development milestones and implementation notes
 
-Historical, development-facing notes moved out of the README. This document keeps the per-milestone implementation details, verification notes and Preferences internals for contributors who need them. The user-facing overview lives in [`README.md`](../README.md); the authoritative specification is [`docs/implementation-plan.md`](implementation-plan.md), with acceptance and packaging evidence in [`docs/m9-acceptance.md`](m9-acceptance.md).
+Historical, development-facing notes moved out of the README. This document keeps per-milestone implementation details and verification notes, including Preferences and Delete internals, for contributors who need them. The user-facing overview lives in [`README.md`](../README.md); the authoritative specification is [`docs/implementation-plan.md`](implementation-plan.md), with acceptance and packaging evidence in [`docs/m9-acceptance.md`](m9-acceptance.md).
+
+## Delete (Milestone 11)
+
+- **Schema and model**: `schema/places/references.ts` shares its exact
+  `place:` query-token visitor between copy rewriting and delete detection.
+  `model/delete.ts` resolves UI targets and strictly plans atomic deletions;
+  `deleteNodes` in `model/operations.ts` removes complete subtrees immutably,
+  touches only surviving parents, preserves raw fields/`nextId`, and enforces
+  locked roots plus D14 before any mutation.
+- **Interaction**: plain `Delete` uses the active pane's operable selection and
+  falls back to the cursor only for an empty raw selection; macOS also maps
+  tree-focused `Backspace`. Text inputs, modified shortcuts, key repeat, other
+  panels/dialogs, and active drags are guarded. Deletes of at least 10 distinct
+  nodes open a Cancel-first accessible confirmation dialog; smaller deletes are
+  immediate.
+- **State and history**: each pane computes cursor/anchor fallback from its own
+  pre-delete visible rows. One `Delete` history entry restores exact document
+  data and selection/cursor, with `restoreExpandedIds` limited to deleted
+  subtree containers that had been expanded. Editor/context-menu/cut-clipboard
+  state is reconciled, copy snapshots survive, and successful deletes request
+  tree focus. Shared presentation helpers keep dialog/status counts and
+  dangling-`place:` warnings identical.
+- **Verification**: schema reference, delete model/operation/sort, history,
+  store/command/presentation, AppShell and dialog tests cover strict atomicity,
+  threshold boundaries, stale-prompt revalidation, both-pane undo/redo,
+  clipboard/editor cleanup, exact messages, focus and keyboard behavior.
+  `frontend/e2e/delete.spec.ts` adds 10 Chromium flows including save/reopen and
+  drag suppression; the complete Chromium suite passed 32/32 tests. The seventh
+  real-Firefox case passed on 2026-12-27:
+  `delete-with-dangling-place-ref` round-tripped 267 bookmarks/298 nodes and
+  preserved the external dangling URI byte-for-byte.
+- **Final verification (2026-12-27)**: `make check` passed version sync,
+  typecheck, Go tests, 314 Vitest tests and 32 Chromium tests; `make build`
+  passed; all seven Firefox cases passed. Real-WebView/per-OS manual checks,
+  packaging/install certification, signing and notarization remain unrun release
+  tasks.
 
 ## Preferences (post-Milestone 9 addendum)
 
@@ -69,14 +105,14 @@ Historical, development-facing notes moved out of the README. This document keep
 ## Firefox acceptance and packaging (Milestone 9)
 
 - **Real Firefox restore acceptance (automated)**: `wails3 task test:firefox`
-  (`frontend/scripts/m9-firefox-acceptance.mjs`) generates six representative
+  (`frontend/scripts/m9-firefox-acceptance.mjs`) originally generated six representative
   saved outputs from the real example through the app pipeline (edit
   title/URI/tags, move bookmark, copy folder with rewritten
   `place:parent=<new-guid>` reference, separator-delimited folder sort, repaired
   document, linearized single-line save) and restores each into a fresh
   disposable headless Firefox profile via Marionette chrome APIs
   (`BookmarkJSONUtils.importFromFile(..., {replace:true})`), exports Firefox's
-  tree and verifies all semantics/counts/order/identities. All six cases pass on
+  tree and verifies all semantics/counts/order/identities. All six original cases passed on
   Firefox 162.0.2 on Fedora 45 (5,190–5,195 nodes round-tripped; results and
   known Firefox export timestamp-order quirk documented in
   [docs/m9-acceptance.md](docs/m9-acceptance.md)).

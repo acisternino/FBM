@@ -1,6 +1,6 @@
 # Implementation change plan — Delete key / delete operation
 
-Status: **implementation in progress — D2 revision approved by the maintainer on 2026-12-27 for delete only**. Node creation remains out of scope.
+Status: **implemented 2026-12-27 — D2 revision approved by the maintainer for delete only**. Node creation remains out of scope.
 Repository: this project checkout (Wails v3 + Go shell + React/TypeScript frontend).
 
 ## 1. Goal
@@ -15,7 +15,7 @@ Add an undoable **Delete** operation triggered by the `Delete` key:
 - On macOS, a tree-focused `Backspace` also triggers Delete (in addition to `Delete`).
 - Dangling `place:` references are left untouched and documented, with a non-blocking warning.
 
-The maintainer has explicitly approved reopening settled decision **D2** for delete only. The authoritative specification, README, and project guidance must be updated as specified in §8; until the implementation lands, their status text must continue to say that delete is not implemented.
+The maintainer explicitly approved reopening settled decision **D2** for delete only. The authoritative specification, README, and project guidance have been updated as specified in §8.
 
 ## 2. Settled decisions for this change
 
@@ -220,7 +220,7 @@ Make these updates in the associated implementation/documentation commits; do no
 
 - `docs/implementation-plan.md`:
   - Record the maintainer-approved D2 revision in the header/confirmed decisions and §16.2: delete is approved/in scope as this follow-up; creation remains out of scope.
-  - Update §1 scope, §7 operation table and undo/view wording (restored cursor ancestors plus narrow delete expansion restoration), §9 shortcut table, §11 D14 wording, §13 tests, §14 layout (`model/delete.ts`, `DeleteConfirmDialog`, `e2e/delete.spec.ts`), §15 with a decisive Delete milestone entry after Preferences, §16.2 D14 to include delete, and §17 scope-creep wording to prohibit creation rather than delete.
+  - Update §1 scope, §7 operation table and undo/view wording (restored cursor ancestors plus narrow delete expansion restoration), §9 shortcut table, §11 D14 wording, §13 tests, §14 layout (`model/delete.ts`, `model/deletePresentation.ts`, `DeleteConfirmDialog`, `e2e/delete.spec.ts`), §15 with a decisive Delete milestone entry after Preferences, §16.2 D14 to include delete, and §17 scope-creep wording to prohibit creation rather than delete.
 - `README.md`: update current status only when implemented; add Delete/macOS Backspace shortcut documentation, target/cursor/confirmation/undo behavior, built-in-root/D14 note, and dangling-`place:` limitation.
 - `AGENTS.md`: update current status when implemented; add delete atomicity/lock/D14/schema-reference/view-restore guardrails; change Firefox acceptance from six to seven cases.
 - `docs/milestones.md`: append a Delete milestone/verification section in the existing historical style; do not leave an undecided alternative.
@@ -239,16 +239,23 @@ Stop at the milestone boundary for maintainer review. No Go or system dependency
 
 ## 10. Acceptance criteria checklist
 
-- [ ] D2 revision and delete-only scope are explicitly recorded; node creation and context-menu Delete remain out of scope.
-- [ ] Delete on a selected plain item/selection/folder removes the intended nodes; empty selection uses the cursor; every non-empty locked/stale-only selection avoids cursor fallback.
-- [ ] Strict planning rejects empty/missing/locked input atomically; UI mixed selections intentionally filter locked nodes before strict planning.
-- [ ] Folder deletion removes all descendants; surviving parent children/timestamps update; empty normal folders and non-last built-in-root child deletion serialize validly; undo restores exact subtree identities/order/raw fields/timestamps and never lowers `nextId`.
-- [ ] Built-in/extra roots remain locked; D14 uses the exact friendly-label error and blocks the whole operation without partial mutation/history.
-- [ ] Confirmation appears exactly at `removedCount >= 10`; dialog/status distinguish top-level items from total nodes, show consistent kind counts/warnings, and Cancel/Esc/backdrop change nothing.
-- [ ] Confirmation revalidates the current document and commits only a fresh plan; prompt state is cleared on every commit/cancel/error/document-lifecycle path.
-- [ ] Both panes use their own pre-delete visible rows for cursor/anchor fallback; undo/redo restores selection, cursor, and only the narrowly required deleted-subtree expansion without rewinding unrelated expansion.
-- [ ] Successful immediate/confirmed deletes restore tree focus; the delete prompt explicitly blocks global shortcuts; repeated keydown is ignored in AppShell.
-- [ ] Text inputs, menus/dialogs/inspector/toolbars/splitters, modified Delete combinations, repair mode, missing/invalid documents, and active dragging never trigger unintended deletion; macOS tree Backspace works only on macOS.
-- [ ] Pending editor/focus state and context menu are reconciled; cut clipboard is invalidated when necessary; copy snapshots survive; dirty/saved-revision behavior remains correct.
-- [ ] Schema-owned detection matches copy parser semantics; surviving `place:` references and unknown fields remain untouched; warnings use unique surviving bookmark counts and warning status.
-- [ ] Separator deletion/sorting, unit/component/e2e tests, seventh real Firefox round-trip with an unchanged external dangling URI, typecheck, and build all pass; all listed documentation is updated; no unrelated features are added.
+- [x] D2 revision and delete-only scope are explicitly recorded; node creation and context-menu Delete remain out of scope.
+- [x] Delete on a selected plain item/selection/folder removes the intended nodes; empty selection uses the cursor; every non-empty locked/stale-only selection avoids cursor fallback.
+- [x] Strict planning rejects empty/missing/locked input atomically; UI mixed selections intentionally filter locked nodes before strict planning.
+- [x] Folder deletion removes all descendants; surviving parent children/timestamps update; empty normal folders and non-last built-in-root child deletion serialize validly; undo restores exact subtree identities/order/raw fields/timestamps and never lowers `nextId`.
+- [x] Built-in/extra roots remain locked; D14 uses the exact friendly-label error and blocks the whole operation without partial mutation/history.
+- [x] Confirmation appears exactly at `removedCount >= 10`; dialog/status distinguish top-level items from total nodes, show consistent kind counts/warnings, and Cancel/Esc/backdrop change nothing.
+- [x] Confirmation revalidates the current document and commits only a fresh plan; prompt state is cleared on every commit/cancel/error/document-lifecycle path.
+- [x] Both panes use their own pre-delete visible rows for cursor/anchor fallback; undo/redo restores selection, cursor, and only the narrowly required deleted-subtree expansion without rewinding unrelated expansion.
+- [x] Successful immediate/confirmed deletes restore tree focus; the delete prompt explicitly blocks global shortcuts; repeated keydown is ignored in AppShell.
+- [x] Text inputs, menus/dialogs/inspector/toolbars/splitters, modified Delete combinations, repair mode, missing/invalid documents, and active dragging never trigger unintended deletion; macOS tree Backspace works only on macOS.
+- [x] Pending editor/focus state and context menu are reconciled; cut clipboard is invalidated when necessary; copy snapshots survive; dirty/saved-revision behavior remains correct.
+- [x] Schema-owned detection matches copy parser semantics; surviving `place:` references and unknown fields remain untouched; warnings use unique surviving bookmark counts and warning status.
+- [x] Separator deletion/sorting, unit/component/e2e tests, seventh real Firefox round-trip with an unchanged external dangling URI, typecheck, and build all pass; all listed documentation is updated; no unrelated features are added.
+
+## 11. Verification record (2026-12-27)
+
+- `make check` passed: version synchronization, frontend typecheck, Go tests, **314 Vitest tests**, and **32 Chromium Playwright tests**.
+- `make build` passed and produced the Linux Wails binary.
+- Real Firefox restore acceptance passed **7/7 cases**. The delete case round-tripped **267 bookmarks / 298 nodes** and preserved the external dangling `place:` URI byte-for-byte.
+- Real-WebView and per-OS manual checks, packaging/install certification, signing, and notarization were **not run**; they remain release tasks in `docs/m9-acceptance.md`.

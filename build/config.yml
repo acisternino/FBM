@@ -13,7 +13,7 @@ info:
   description: "Firefox Places bookmarks-backup editor" # The application description
   copyright: "(c) 2026, Andrea Cisternino" # Copyright text
   comments: "Cross-platform dual-pane editor for Firefox Places bookmarks-backup JSON files" # Comments
-  version: "0.1.0" # The application version
+  version: "0.2.0" # The application version
 
 # Dev mode configuration
 dev_mode:

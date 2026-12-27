@@ -11,8 +11,9 @@ interface.
   `.jsonlz4` backups are detected and rejected with a clear message.
 - Shows the same tree in two independent, expandable panes with multi-selection
   and pointer-based drag-and-drop within and between panes.
-- Copies, moves, reorders and edits bookmarks, folders and separators, with
-  undo/redo for every change.
+- Copies, moves, reorders, deletes and edits bookmarks, folders and separators,
+  with undo/redo for every change. Folder deletion removes the complete subtree;
+  deletes of 10 or more nodes ask for confirmation.
 - Edits only `title`, `uri` and `tags`; all other fields are managed
   automatically. Unknown fields are preserved on save.
 - Sorts a folder's direct children by title through its context menu: within
@@ -28,7 +29,7 @@ interface.
 
 Target platforms: Windows, macOS and Linux (no mobile).
 
-**Status:** Early 0.1.0 preview. Node deletion/creation is not implemented, and
+**Status:** Early 0.2.0 preview. Node creation is not implemented, and
 real-WebView and per-OS packaging validation is still in progress (see the
 [acceptance and release checklist](docs/m9-acceptance.md)).
 
@@ -85,12 +86,20 @@ inside a text field, global shortcuts are inactive except `Enter` and `Esc`.
 | Select all visible rows in the active pane                      | `Ctrl/Cmd+A`                                                    |
 | Clear selection                                                 | `Esc`                                                           |
 | Edit properties of the single selected item (focus Title field) | `F2`                                                            |
+| Delete the selection, or the cursor row when selection is empty | `Delete` (`Backspace` in a tree on macOS)                       |
 | Open the context menu for the focused folder                    | `Shift+F10` or `Menu` key                                       |
 | Switch active pane                                              | `Tab` / `Shift+Tab`                                             |
 
 Copy/Cut act on the active pane's selection. Paste targets the focused row's
 folder (or the focused row's parent folder if it is a bookmark) and appends at
 the end.
+
+Delete acts on the active pane's operable selection; only an empty selection
+falls back to the cursor row. Locked-only selections do nothing. Deleting a
+folder removes its complete subtree, and deleting 10 or more distinct nodes
+opens a Cancel-first confirmation dialog. Undo restores the exact nodes and
+relevant tree focus/expansion. Surviving `place:` queries that reference removed
+GUIDs are left unchanged and produce a non-blocking warning.
 
 ### Tree navigation and selection
 
@@ -122,8 +131,9 @@ the end.
 | Resize the inspector sidebar            | Drag its left handle, or focus it and use `←`/`→` (16 px, `Shift` = 32 px); `Home` or double-click resets 300 px |
 
 Built-in folder roots (Bookmarks Menu, Bookmarks Toolbar, Other Bookmarks,
-Mobile Bookmarks) are locked: they cannot be moved, copied or reordered, and a
-move/cut that would empty one is rejected.
+Mobile Bookmarks) are locked: they cannot be moved, copied, reordered or deleted,
+and a move/cut/delete that would empty one is rejected. Their contents can be
+edited, moved, copied or deleted subject to that guard.
 
 ### Editing and the tag editor
 

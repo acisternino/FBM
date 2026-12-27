@@ -17,7 +17,7 @@
         PackageDisplayName="FBM"
         PublisherName="CN=My Company"
         PublisherDisplayName="My Company"
-        Version="0.1.0.0"
+        Version="0.2.0.0"
         PackageDescription="Firefox Places bookmarks-backup editor">
         <Capabilities>
             <Capability Name="runFullTrust" />

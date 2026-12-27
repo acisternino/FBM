@@ -12,13 +12,13 @@ The shared synthetic test fixture is `testdata/bookmarks-sample.json` (300 ficti
 
 ## Current status
 
-**Current status:** Public early 0.1.0 preview ([GitHub](https://github.com/acisternino/FBM)).
-Milestones 1–9, Preferences/themes, UI polish, Makefile shortcuts, and the
-portable synthetic-fixture cleanup are implemented. The Delete milestone was
-approved on 2026-12-27 and implementation is in progress; creation remains out
-of scope. Real-WebView, per-OS packaging, signing, and notarization checks
-remain release tasks; see `docs/m9-acceptance.md`. Historical milestone details
-are in `docs/milestones.md`.
+**Current status:** Public early 0.2.0 preview ([GitHub](https://github.com/acisternino/FBM)).
+Milestones 1–9, Preferences/themes, UI polish, Makefile shortcuts, the
+portable synthetic-fixture cleanup, and Delete are implemented. Creation
+remains out of scope. No additional feature milestone is currently scheduled.
+Real-WebView, per-OS packaging, signing, and notarization checks remain release
+tasks; see `docs/m9-acceptance.md`. Historical milestone details are in
+`docs/milestones.md`.
 
 ## Working agreements
 
@@ -88,6 +88,12 @@ are in `docs/milestones.md`.
   defaulting to 2-space indented with optional linearized single-line via
   Preferences (both with trailing newline and Firefox-loadable); copy
   regenerates `guid`/`id` and rewrites `place:` references to copied guids.
+- **Delete:** keep target resolution/planning and `deleteNodes` pure in the
+  frontend; strict planning rejects missing/locked input before payload pruning,
+  UI mixed selections filter locks first, and D14 is atomic. `place:` detection
+  stays in `schema/places/references.ts` and never rewrites survivors. Deletes
+  of ≥10 distinct nodes require confirmation; every success is one history
+  entry with per-pane pre-delete fallback and narrow expansion restoration.
 - **Preferences and theme:** application settings only (never in the bookmarks
   document, undo/redo, or dirty state). Frontend owns the pure
   schema/validation (`frontend/src/model/preferences.ts`: font size, theme
@@ -111,7 +117,8 @@ are in `docs/milestones.md`.
   backup, fingerprint).
 - Before claiming work is done: run the relevant tests and build, and state
   clearly what was run and what was not. Firefox restore acceptance is
-  automated via `make test-firefox` (six cases including linearized output);
+  automated via `make test-firefox` (seven cases including linearized output and
+  delete with a surviving dangling `place:` reference);
   real-WebView checks (drag-and-drop, native dialogs/lifecycle prompts,
   preference file path per OS, font presets at 900×560/1200×760, Theme
   System/Light/Dark and both palettes at all presets, 20k-node performance) and
