@@ -2,6 +2,39 @@
 
 Historical, development-facing notes moved out of the README. This document keeps per-milestone implementation details and verification notes, including Preferences and Delete internals, for contributors who need them. The user-facing overview lives in [`README.md`](../README.md); the authoritative specification is [`docs/implementation-plan.md`](implementation-plan.md), with acceptance and packaging evidence in [`docs/m9-acceptance.md`](m9-acceptance.md).
 
+## Non-folder context-menu actions (Milestone 12)
+
+- **Approved scope**: D2 was revised on 2026-12-29 to allow only separator
+  creation through **Add separator below**. All non-folder rows expose Open in
+  Firefox and Add separator below with independent, accessible disabled states;
+  folder Sort remains available. A uniform originating-pane focus/active policy
+  replaced the previous inactive-pane focus mismatch, including Sort.
+- **Separator model**: `model/separator.ts` strictly plans visible target and
+  editable-parent insertion; `insertSeparatorBelow` uses the shared fresh
+  GUID/high-water-ID allocator and canonical raw key order. Every activation
+  inserts at `targetIndex + 1`, including end/consecutive cases. Thrown GUID/ID
+  failures are atomic, parent `lastModified` and `nextId` advance correctly, and
+  one **Add separator** history entry restores exact identity/timestamps on redo.
+- **Open in Firefox**: the schema classifier and Go validator share HTTP(S)
+  authority/code-point rules and reject `place:` before launch. Pending URI
+  gating is target+field-specific and respects inspector blur/commit ordering.
+  A dedicated generation plus status identity prevents stale async results.
+- **Native launcher**: `internal/firefox` implements direct no-shell process
+  arguments, exact-path/bare-name `FIREFOX_BIN`, Linux discovery, macOS bundle
+  preflight, and Windows HKCU/HKLM 32/64-bit registry discovery. Wails bindings
+  and fake provider recording/failure hooks are tracked.
+- **Firefox compatibility decision**: a real Firefox 162.0.2 disposable-profile
+  spike passed local HTTP(S) startup opening but produced **Problem loading
+  page** for matching and missing `place:` queries. Existing-instance headless
+  handoff was inconclusive. The maintainer revised Open to HTTP(S)-only;
+  `place:` remains editable/preserved but is never launched.
+- **Verification (2026-12-29)**: `make check` passed version sync, typecheck,
+  Go tests, **387 Vitest tests**, and **35 Chromium tests**; `make build`
+  passed; all **8/8 Firefox restore cases** passed. The new `insert-separator`
+  case round-tripped 7 bookmarks/15 nodes and preserved the inserted GUID,
+  type, position, and neighbors. macOS/Windows launcher test packages compiled;
+  their runtime discovery and all real-WebView/per-OS checks remain unrun.
+
 ## Delete (Milestone 11)
 
 - **Schema and model**: `schema/places/references.ts` shares its exact
@@ -259,6 +292,11 @@ Historical, development-facing notes moved out of the README. This document keep
   tests including earlier milestones.
 
 ## Folder sorting and context menu (Milestone 6)
+
+> Historical note: Milestone 12 expanded this menu to non-folder rows and
+> introduced uniform originating-pane focus/active behavior. Folder-only menu,
+> leaf-suppression, and previous active-pane statements below describe the
+> original milestone, not current behavior; see Milestone 12 above.
 
 - **In-app context menu (§7.1)**: custom DOM `ui/ContextMenu.tsx` anchored at
   pointer coordinates for right-click or below/beside the focused row for

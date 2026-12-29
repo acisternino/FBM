@@ -1,6 +1,6 @@
 # Implementation change plan — Non-folder context-menu actions
 
-Status: **implementation in progress with HTTP(S)-only Open in Firefox scope (revised by maintainer on 2026-12-29 after the `place:` spike failed). The separator-only D2 exception is approved and recorded. Documentation and pure schema/model commits are complete; native launcher and UI wiring are being implemented. `place:` is explicitly disabled and must not be launched.**
+Status: **implemented 2026-12-29 with HTTP(S)-only Open in Firefox scope (revised by maintainer after the `place:` spike failed). The separator-only D2 exception is approved and recorded. Native launcher, UI wiring, acceptance tests, and documentation are complete. `place:` is explicitly disabled and must not be launched.**
 Repository: this project checkout (Wails v3 + Go shell + React/TypeScript frontend).
 
 ## 1. Goal
@@ -358,16 +358,36 @@ Stop at the milestone boundary for maintainer review. No system dependency insta
 
 - [x] The separator-only D2 exception is explicitly approved and recorded in §2.1.
 - [x] The approval is recorded in `docs/implementation-plan.md`.
-- [ ] No generic creation UI is introduced.
-- [ ] All non-folder rows expose both commands with correct per-command disabled states and accessible reasons; folder Sort remains available with only the explicit §4 active/focus policy change.
-- [ ] Opening/cancelling/Open/Add/Sort all follow the uniform originating-pane focus/active contract; `viewBefore`/`viewAfter` restore the supported active-pane/selection/cursor state correctly.
-- [ ] Open uses the clicked bookmark’s committed supported URI, applies target+URI-specific draft gating after blur/commit ordering, launches Firefox without shell invocation, and never mutates document contents/history/dirty state.
-- [ ] Frontend and Go pass identical URI-contract vectors and preserve accepted original URI bytes.
-- [ ] HTTP(S) behavior is proven in real Firefox with the intended profile; `place:` is explicitly disabled in both validators, never reaches the launcher, and the failed spike/scope decision remains documented.
-- [ ] Firefox auto-discovery/preflight and exact-path/bare-name/invalid `FIREFOX_BIN` failures are clear, including macOS missing-application detection; live-profile smart-query limitations are documented.
-- [ ] Every Add activation inserts exactly one canonical separator, in deterministic raw key order, immediately below the target, including end/consecutive cases, with the specified status message.
-- [ ] Lock, parent, visibility, and thrown GUID/ID allocation failures are atomic; any depth test is labelled as invalid-state defense coverage.
-- [ ] Insert is one undoable command; undo/redo restores exact identities/timestamps/order and the supported selection/cursor/active-pane/dirty state, never lowers `nextId`, and does not claim unsupported anchor/scroll restoration.
-- [ ] Former folder-only test expectations are intentionally updated; unrelated sorting regressions remain green.
-- [ ] Unit/component/Go/Playwright tests and an actual eighth Firefox restore case pass; typecheck and build pass with regenerated tracked bindings.
-- [ ] Real-WebView/per-OS launcher checks are reported separately, including anything not run; a Firefox `SKIP` is never reported as a pass.
+- [x] No generic creation UI is introduced.
+- [x] All non-folder rows expose both commands with correct per-command disabled states and accessible reasons; folder Sort remains available with only the explicit §4 active/focus policy change.
+- [x] Opening/cancelling/Open/Add/Sort all follow the uniform originating-pane focus/active contract; `viewBefore`/`viewAfter` restore the supported active-pane/selection/cursor state correctly.
+- [x] Open uses the clicked bookmark’s committed supported URI, applies target+URI-specific draft gating after blur/commit ordering, launches Firefox without shell invocation, and never mutates document contents/history/dirty state.
+- [x] Frontend and Go pass identical URI-contract vectors and preserve accepted original URI bytes.
+- [x] HTTP(S) behavior is proven in real Firefox with the intended profile; `place:` is explicitly disabled in both validators, never reaches the launcher, and the failed spike/scope decision remains documented.
+- [x] Firefox auto-discovery/preflight and exact-path/bare-name/invalid `FIREFOX_BIN` failures are clear, including macOS missing-application detection; live-profile smart-query limitations are documented.
+- [x] Every Add activation inserts exactly one canonical separator, in deterministic raw key order, immediately below the target, including end/consecutive cases, with the specified status message.
+- [x] Lock, parent, visibility, and thrown GUID/ID allocation failures are atomic; any depth test is labelled as invalid-state defense coverage.
+- [x] Insert is one undoable command; undo/redo restores exact identities/timestamps/order and the supported selection/cursor/active-pane/dirty state, never lowers `nextId`, and does not claim unsupported anchor/scroll restoration.
+- [x] Former folder-only test expectations are intentionally updated; unrelated sorting regressions remain green.
+- [x] Unit/component/Go/Playwright tests and an actual eighth Firefox restore case pass; typecheck and build pass with regenerated tracked bindings.
+- [x] Real-WebView/per-OS launcher checks are reported separately, including anything not run; a Firefox `SKIP` is never reported as a pass.
+
+## 13. Verification record (2026-12-29)
+
+- `make check` passed: version synchronization, frontend typecheck, all Go tests,
+  **387 Vitest tests**, and **35 Chromium Playwright tests**.
+- `make build` passed and produced the Linux Wails binary with regenerated
+  tracked bindings.
+- `make test-firefox` passed **8/8 actual cases** with Firefox 162.0.2. The new
+  `insert-separator` case used 4,529 input bytes, imported 7 bookmarks, and
+  round-tripped 15 nodes with the inserted GUID, type, position, and neighbors
+  preserved. No case skipped.
+- macOS and Windows `internal/firefox` test packages compiled successfully with
+  `GOOS=darwin` and `GOOS=windows`; their runtime discovery was not executed.
+- The separate real-Firefox spike passed local HTTP(S) startup opening but failed
+  matching and missing `place:` queries with “Problem loading page”; existing
+  instance headless handoff was inconclusive. The maintainer selected HTTP(S)-only.
+- **Not run:** real-WebView interaction, native Wails launcher integration,
+  existing-instance GUI handoff, macOS/Windows runtime discovery, other-OS
+  packaging/install, signing, and notarization. These remain manual release tasks
+  in `docs/m9-acceptance.md`.

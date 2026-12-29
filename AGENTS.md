@@ -12,17 +12,19 @@ The shared synthetic test fixture is `testdata/bookmarks-sample.json` (300 ficti
 
 ## Current status
 
-**Current status:** Public early 0.2.0 preview ([GitHub](https://github.com/acisternino/FBM)).
+**Current status:** Public early 0.3.0 preview ([GitHub](https://github.com/acisternino/FBM)).
 Milestones 1–9, Preferences/themes, UI polish, Makefile shortcuts, the
-portable synthetic-fixture cleanup, and Delete are implemented. Creation
-remains out of scope. No additional feature milestone is currently scheduled.
-Real-WebView, per-OS packaging, signing, and notarization checks remain release
-tasks; see `docs/m9-acceptance.md`. Historical milestone details are in
-`docs/milestones.md`.
+portable synthetic-fixture cleanup, Delete, and the non-folder context-menu
+milestone are implemented. General creation remains out of scope except the
+approved separator-only **Add separator below** command. **Open in Firefox** is
+HTTP(S)-only; `place:` is disabled after the 2026-12-29 compatibility spike.
+No additional feature milestone is currently scheduled. Real-WebView, per-OS
+packaging, signing, and notarization checks remain release tasks; see
+`docs/m9-acceptance.md`. Historical milestone details are in `docs/milestones.md`.
 
 ## Working agreements
 
-- Follow the plan. The decisions in §16 (`D0`–`D14`, `SORT`, `UI`) are settled product choices. Do not silently reopen or change them; flag only real inconsistencies or risks with evidence.
+- Follow the plan. The decisions in §16 (`D0`–`D14`, `SORT`, `CTX`, `UI`) are settled product choices. Do not silently reopen or change them; flag only real inconsistencies or risks with evidence.
 - Work one milestone at a time. Stop at each milestone boundary, run verification, commit, and report back for user review before continuing.
 - Use **Conventional Commits** for every commit, e.g. `chore: scaffold Wails project`, `feat: add Places schema adapter`, `fix: ...`, `test: ...`, `docs: ...`. Keep commits focused.
 - **Tooling requests:** before installing system packages, global CLIs,
@@ -31,7 +33,7 @@ tasks; see `docs/m9-acceptance.md`. Historical milestone details are in
   Do not install dependencies silently. Node/npm project dependencies installed
   locally in the repo are fine.
 - Keep `README.md`, this file, and `docs/implementation-plan.md` up to date as the project evolves (especially real build/test commands once the scaffold exists).
-- No runtime network requests: bundle fonts/icons locally (inline SVGs); no CDN assets, no remote favicon fetching.
+- No runtime network requests for app assets: bundle fonts/icons locally (inline SVGs); no CDN assets, no remote favicon fetching. The explicit user-invoked **Open in Firefox** command may navigate the selected HTTP(S) bookmark in Firefox; FBM itself does not fetch that URI.
 
 ## Development environment
 
@@ -94,6 +96,8 @@ tasks; see `docs/m9-acceptance.md`. Historical milestone details are in
   stays in `schema/places/references.ts` and never rewrites survivors. Deletes
   of ≥10 distinct nodes require confirmation; every success is one history
   entry with per-pane pre-delete fallback and narrow expansion restoration.
+- **Context menu and separator creation:** all non-folder rows expose Open/Add with independent availability and accessible disabled reasons. Keep separator planning/creation pure in the frontend, with strict target/parent guards, fresh GUID/high-water ID allocation, canonical raw key order, atomic thrown-allocation failures, and one history entry. Always insert at `targetIndex + 1`, including end/consecutive cases. Context actions use the originating pane for focus/active state; document/view mutations invalidate stale menus, while pending editor changes revalidate disabled states in place. General node creation remains prohibited.
+- **Firefox launcher:** Open uses the clicked bookmark's committed HTTP(S) URI only; `place:` is explicitly disabled after the failed 2026-12-29 spike. Frontend and Go share the URI contract and reject unsupported schemes before launch. `internal/firefox` performs native discovery/preflight and direct `os/exec` argument passing, never a shell or default-browser fallback. `FIREFOX_BIN` accepts an exact path or bare `PATH` name. Async launch success is not navigation proof; real-WebView/per-OS checks remain explicit.
 - **Preferences and theme:** application settings only (never in the bookmarks
   document, undo/redo, or dirty state). Frontend owns the pure
   schema/validation (`frontend/src/model/preferences.ts`: font size, theme
@@ -113,15 +117,18 @@ tasks; see `docs/m9-acceptance.md`. Historical milestone details are in
 - Tests live alongside the code or under the paths in plan §14. Test types:
   Vitest (pre-scan, validation, model operations), React Testing Library
   (components/shell), Playwright against the fake `FileProvider` (DnD,
-  keyboard, clipboard, sorting), and `go test` (file service, atomic save,
-  backup, fingerprint).
+  keyboard, clipboard, sorting, context actions), and `go test` (file service,
+  atomic save, backup, fingerprint, Firefox URI/discovery/launcher).
 - Before claiming work is done: run the relevant tests and build, and state
   clearly what was run and what was not. Firefox restore acceptance is
-  automated via `make test-firefox` (seven cases including linearized output and
-  delete with a surviving dangling `place:` reference);
+  automated via `make test-firefox` (eight cases including linearized output,
+  delete with a surviving dangling `place:` reference, and separator insertion);
   real-WebView checks (drag-and-drop, native dialogs/lifecycle prompts,
   preference file path per OS, font presets at 900×560/1200×760, Theme
-  System/Light/Dark and both palettes at all presets, 20k-node performance) and
+  System/Light/Dark and both palettes at all presets, 20k-node performance,
+  context-menu focus/keyboard behavior, and HTTP(S) Firefox launching with
+  running/not-running Firefox plus discovery/override failures) and
   signing/packaging install tests remain manual/per-OS (plan §13,
-  `docs/m9-acceptance.md`).
+  `docs/m9-acceptance.md`). `place:` must stay disabled unless a future
+  proposal supplies new compatibility evidence.
 - Do not weaken tests or skip hooks to make checks pass; report blockers instead.

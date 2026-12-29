@@ -19,6 +19,9 @@ interface.
 - Sorts a folder's direct children by title through its context menu: within
   each section delimited by separators, folders come first and every group is
   sorted alphabetically without crossing separators.
+- Opens HTTP(S) bookmarks in Firefox and inserts a separator below any clicked
+  non-folder row through the shared context menu. Separator insertion is the
+  only approved node-creation command and is fully undoable.
 - Loads damaged documents in a repair mode (inspect, apply targeted fixes and
   explicit repairs; nothing is silently rewritten).
 - Saves Firefox-loadable UTF-8 JSON atomically (2-space indented by default, or
@@ -29,9 +32,11 @@ interface.
 
 Target platforms: Windows, macOS and Linux (no mobile).
 
-**Status:** Early 0.2.0 preview. Node creation is not implemented, and
-real-WebView and per-OS packaging validation is still in progress (see the
-[acceptance and release checklist](docs/m9-acceptance.md)).
+**Status:** Early 0.3.0 preview. General node creation remains out of scope;
+the separator-only **Add separator below** command is implemented. **Open in
+Firefox** supports HTTP(S) only—`place:` was disabled after a real-Firefox
+compatibility spike. Real-WebView and per-OS packaging validation is still in
+progress (see the [acceptance and release checklist](docs/m9-acceptance.md)).
 
 ## Screenshots
 
@@ -87,7 +92,7 @@ inside a text field, global shortcuts are inactive except `Enter` and `Esc`.
 | Clear selection                                                 | `Esc`                                                           |
 | Edit properties of the single selected item (focus Title field) | `F2`                                                            |
 | Delete the selection, or the cursor row when selection is empty | `Delete` (`Backspace` in a tree on macOS)                       |
-| Open the context menu for the focused folder                    | `Shift+F10` or `Menu` key                                       |
+| Open the context menu for the focused row                       | `Shift+F10` or `Menu` key                                       |
 | Switch active pane                                              | `Tab` / `Shift+Tab`                                             |
 
 Copy/Cut act on the active pane's selection. Paste targets the focused row's
@@ -100,6 +105,35 @@ folder removes its complete subtree, and deleting 10 or more distinct nodes
 opens a Cancel-first confirmation dialog. Undo restores the exact nodes and
 relevant tree focus/expansion. Surviving `place:` queries that reference removed
 GUIDs are left unchanged and produce a non-blocking warning.
+
+### Context-menu actions
+
+Right-click a row, or focus it and press `Shift+F10` / the `Menu` key. Folder
+rows offer **Sort by title**. Bookmark, separator, and opaque rows offer:
+
+- **Open in Firefox** — opens the clicked bookmark's last committed HTTP(S) URI
+  through the native Firefox launcher without saving or changing the document,
+  history, selection, or dirty state. `place:`, `javascript:`, `data:`, `file:`,
+  and custom schemes are disabled with an explanation. A real-Firefox 162.0.2
+  spike opened HTTP(S) successfully but showed **Problem loading page** for both
+  matching and missing `place:` queries, so smart queries are not launched; see
+  [the compatibility record](docs/context-menu-feature-plan.md#8-firefox-compatibility-spike-and-scope-decision).
+- **Add separator below** — inserts exactly one canonical separator immediately
+  below the clicked non-folder row, including at the end or beside another
+  separator. It assigns a fresh GUID/numeric ID and timestamps, updates the
+  parent, and creates one undoable **Add separator** history entry. Locked
+  targets and invalid/read-only parents are rejected.
+
+Merely opening the menu does not change selection, cursor, or active pane.
+Cancelling or invoking a command activates and focuses the originating pane;
+Add selects the new separator there. Undo/redo restores the supported previous
+selection/cursor/active-pane state and the exact separator identity on redo.
+
+Firefox is auto-detected per OS. `FIREFOX_BIN` can override discovery with an
+exact executable path or a bare name resolved on `PATH`; invalid overrides show
+an error rather than opening another browser. Status **Firefox launch
+requested** does not claim that navigation completed. Real-WebView and per-OS
+launcher checks remain manual release tasks.
 
 ### Tree navigation and selection
 
@@ -224,6 +258,8 @@ Real-WebView and per-OS signing/packaging checks remain manual; see
 - [20k-node benchmark](docs/m3-benchmark.md) — virtualization measurements.
 - [Preferences design notes](docs/preferences-plan.md) — preferences model,
   persistence, dialog, font scaling and save-format specification.
+- [Context-menu feature plan and verification](docs/context-menu-feature-plan.md) —
+  Open/Add semantics, review resolutions, Firefox spike evidence, and milestone results.
 - [AGENTS.md](AGENTS.md) — project rules for AI agents and contributors.
 
 ## License

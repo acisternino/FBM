@@ -4,10 +4,11 @@
 > certification. The original automated results used a local 5,190-node fixture.
 > All six original Firefox cases were rerun successfully on 2026-12-26; all
 > seven cases, including Delete, passed again on 2026-12-27 with the tracked
-> 300-node synthetic fixture. Packaging names and hashes below are historical
+> 300-node synthetic fixture; all eight cases, including separator insertion,
+> passed on 2026-12-29. Packaging names and hashes below are historical
 > and must be regenerated before a release. Section 4 remains a manual checklist.
 
-Date: 2026-12-26; Delete acceptance updated 2026-12-27. Host used for automated checks: Fedora Linux 45 (x86_64),
+Date: 2026-12-26; Delete acceptance updated 2026-12-27; context-menu acceptance updated 2026-12-29. Host used for automated checks: Fedora Linux 45 (x86_64),
 Firefox 162.0.2 (`/usr/bin/firefox`), Wails v3.2.0, Go 1.27.5, Node.js 24.22.3,
 npm 11.19.1, git 2.98.0, and system Chromium 159 for Playwright (WebKit
 binaries were not installed).
@@ -30,10 +31,11 @@ uncompressed Places backup), `FIREFOX_BIN` (default `firefox`), and
 and disposable profiles under a temp directory for inspection; by default the
 temp directory is removed.
 
-The script reads its input fixture **read-only** and generates seven
+The script reads its input fixture **read-only** and generates eight
 representative saved outputs through the actual FBM schema/model/save pipeline
 (`loadPlacesBackup`, `editNode`, `moveNodes`, `copyNodes`, `deleteNodes`,
-`sortFolder`, `applyRepair`/`applyRawFieldEdit`, `projectToDocument`, `prepareSave`):
+`insertSeparatorBelow`, `sortFolder`, `applyRepair`/`applyRawFieldEdit`,
+`projectToDocument`, `prepareSave`):
 
 1. **edit** — title (Unicode `✓ café 😀`), URI (`&` query chars) and canonical
    tag edits on a sample bookmark.
@@ -57,6 +59,12 @@ representative saved outputs through the actual FBM schema/model/save pipeline
    folder subtree through `deleteNodes`, and saves through `prepareSave`.
    Verifies deleted identities stay absent, expected counts match, and the
    external dangling URI remains byte-for-byte unchanged after Firefox re-export.
+8. **insert-separator** — uses the deterministic `createRichPlacesDoc()` fixture
+   and inserts below `bbbbbbbbbbbb` through `insertSeparatorBelow`. Verifies the
+   inserted GUID, separator type, exact position, and surrounding order:
+   `aaaaaaaaaaaa`, `ssssssssssss`, `bbbbbbbbbbbb`, new separator,
+   `ffffffffffff`, `dddddddddddd`. Non-separator neighbors avoid relying on
+   consecutive/trailing-separator normalization.
 
 Each output is restored into a **fresh disposable headless Firefox profile**
 using Marionette chrome APIs (`MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1`):
@@ -70,10 +78,10 @@ The script then verifies the Firefox-exported tree (node count, built-in roots,
 edited values/tags, moved parent, copied folder/rewritten place URI, exact
 sorted child order with separators fixed, repaired identity/type/root marker,
 linearized saved content, deleted-subtree absence and unchanged dangling
-`place:` URI) and also re-runs FBM's load pipeline over the Firefox
-export.
+`place:` URI, plus inserted separator GUID/type/position/neighbors) and also
+re-runs FBM's load pipeline over the Firefox export.
 
-### Current synthetic-fixture results (Firefox 162.0.2, 2026-12-27)
+### Current synthetic-fixture results (Firefox 162.0.2, 2026-12-29)
 
 | Case | Input bytes | Firefox imported bookmarks | Nodes round-tripped | Result |
 |---|---:|---:|---:|---|
@@ -84,10 +92,28 @@ export.
 | repaired-document | 107,339 | 268 | 300 | PASS |
 | linearized | 67,376 | 268 | 300 | PASS |
 | delete-with-dangling-place-ref | 106,517 | 267 | 298 | PASS |
+| insert-separator | 4,529 | 7 | 15 | PASS |
 
-All seven current cases passed using `testdata/bookmarks-sample.json`. The fixture
-is entirely synthetic, is read-only during the test, and requires no personal
-bookmarks file.
+All eight current cases passed. The first seven use `testdata/bookmarks-sample.json`;
+the separator case uses the deterministic synthetic `createRichPlacesDoc()` fixture.
+All fixtures are entirely synthetic, read-only during the test, and require no
+personal bookmarks file.
+
+### Open in Firefox compatibility spike (2026-12-29)
+
+A separate local-only spike used Firefox 162.0.2, Marionette chrome inspection,
+and an explicitly selected disposable profile:
+
+- HTTP(S) startup opening passed with the exact local URI and expected title.
+- Matching and missing `place:` queries both produced **Problem loading page**,
+  even after the matching fixture was restored into that profile.
+- Existing-instance headless handoff was inconclusive: the second headless
+  process reported an existing but unresponsive Firefox, and no tab opened.
+
+The maintainer therefore revised **Open in Firefox to HTTP(S)-only**. `place:`
+is explicitly disabled in frontend and Go validators and never reaches the
+launcher. This spike is not evidence for real-WebView or per-OS launcher
+certification; those checks remain unchecked below.
 
 ### Original local-fixture results (historical)
 
@@ -297,6 +323,22 @@ Run on real **Linux (GTK4 + WebKitGTK 6.0)**, **Windows 10/11 (WebView2)** and
 - [ ] Large-delete Cancel/Esc/backdrop/confirm, focus trap/restore, exact counts,
       D14/locked-root rejection, and non-blocking dangling `place:` warnings all
       behave correctly; Delete is suppressed during dragging.
+
+### Context menu and Firefox launcher (Milestone 12)
+
+- [ ] RMB, Shift+F10/Menu, multi-item arrow/Home/End navigation, accessible
+      disabled reasons, originating-pane focus/active behavior, and resize /
+      scroll / document-mutation invalidation in each real WebView.
+- [ ] HTTP(S) opening with Firefox running and not running; status distinguishes
+      launch request from completed navigation.
+- [ ] Linux discovery, macOS bundle preflight/missing-app errors, and Windows
+      HKCU/HKLM 32/64-bit registry discovery on their respective OSes.
+- [ ] Exact-path, bare-PATH-name, empty, and invalid `FIREFOX_BIN` overrides;
+      invalid overrides never fall back to another browser.
+- [ ] `place:`, `javascript:`, `data:`, `file:`, and custom schemes are disabled
+      without a launcher call; pending URI draft/error targeting is correct.
+- [ ] Separator middle/end/consecutive insertion, lock rejection, dual-pane
+      undo/redo, exact saved fields, and originating-pane selection/focus.
 
 ### Real-WebView pointer DnD (D12/§8)
 - [ ] Pointer drag threshold/preview with count badge/move-copy mode; no native
