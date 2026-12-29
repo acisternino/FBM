@@ -55,12 +55,20 @@ export {
   newGuid,
   createIdAllocator,
   regenerateIdentity,
+  allocateFreshIdentity,
   createOperationEnv,
   maxNumericIdFromRaw,
   nextIdFromRaw,
   type IdentityTakers,
+  type FreshIdentityAllocation,
   type OperationEnvOptions,
 } from "./identity";
+export { createSeparator, type CreatedSeparator } from "./separator";
+export {
+  assessOpenInFirefoxUri,
+  type OpenUriAssessment,
+  type OpenUriScheme,
+} from "./openUri";
 export {
   touch,
   touchNodeRaw,

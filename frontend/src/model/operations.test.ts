@@ -666,6 +666,24 @@ describe("depth and numeric-id guards", () => {
     expect(failed.ok).toBe(false);
     expect(failed.state).toBe(overLimit);
   });
+  it("converts GUID generator exceptions and the final safe high-water boundary to atomic copy failures", () => {
+    const state = makeOpsDoc();
+    const throwingEnv: OperationEnv = {
+      ...makeEnv(state),
+      newGuid: () => {
+        throw new Error("crypto unavailable");
+      },
+    };
+    const thrown = copyNodes(state, ["bookmark1111"], "unfiled_____", 1, throwingEnv);
+    expect(thrown.ok).toBe(false);
+    expect(thrown.state).toBe(state);
+
+    const atLimit = { ...state, nextId: Number.MAX_SAFE_INTEGER };
+    const boundary = copyNodes(atLimit, ["bookmark1111"], "unfiled_____", 1, makeEnv(atLimit));
+    expect(boundary.ok).toBe(false);
+    expect(boundary.state).toBe(atLimit);
+    expect(boundary.state.nextId).toBe(Number.MAX_SAFE_INTEGER);
+  });
 });
 
 describe("deleteNodes", () => {

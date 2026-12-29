@@ -12,11 +12,12 @@ import type {
 } from "./types";
 import {
   BUILTIN_FOLDER_ROOTS,
+  allocateFreshIdentity,
+  createSeparator,
   getKindFromObject,
   getDisplayName,
   getEditableFieldValue,
   getNumericId,
-  GUID_RE,
   touchNodeRaw,
   validateFieldEdit,
   withRawField,
@@ -36,6 +37,7 @@ import {
 } from "./guards";
 import { payloadSelection } from "./selection";
 import { planDelete } from "./delete";
+import { planSeparatorBelow } from "./separator";
 import { resolveDrop, type DropMode, type DropTarget } from "./dnd";
 
 export interface CopiedTreeNode {
@@ -184,67 +186,25 @@ export function insertCopiedTrees(
   }
 
   let nextHighWater = state.nextId;
-  const takeGuid = (): string | null => {
-    for (let attempt = 0; attempt < 1000; attempt += 1) {
-      const candidate = env.newGuid(takenGuids);
-      if (
-        typeof candidate === "string" &&
-        GUID_RE.test(candidate) &&
-        !takenGuids.has(candidate)
-      ) {
-        takenGuids.add(candidate);
-        return candidate;
-      }
-    }
-    return null;
-  };
-
-  const takeId = (): number | null => {
-    if (!Number.isSafeInteger(nextHighWater) || nextHighWater < 1) return null;
-    for (let attempt = 0; attempt < 500; attempt += 1) {
-      let candidate: number;
-      try {
-        candidate = env.allocId();
-      } catch {
-        return null;
-      }
-      if (
-        Number.isSafeInteger(candidate) &&
-        candidate >= 1 &&
-        candidate >= nextHighWater &&
-        !takenIds.has(candidate)
-      ) {
-        takenIds.add(candidate);
-        nextHighWater = candidate + 1;
-        return candidate;
-      }
-    }
-    let fallback = nextHighWater;
-    while (takenIds.has(fallback)) {
-      if (fallback >= Number.MAX_SAFE_INTEGER) return null;
-      fallback += 1;
-    }
-    if (!Number.isSafeInteger(fallback)) return null;
-    takenIds.add(fallback);
-    nextHighWater = fallback + 1;
-    return fallback;
-  };
 
   const now = env.now();
   const temps: TempCopy[] = [];
   let allocationFailed = false;
 
   const materialize = (tree: CopiedTreeNode, newParentId: NodeId): TempCopy | null => {
-    const newId = takeGuid();
-    if (!newId) {
+    const identity = allocateFreshIdentity(
+      env,
+      takenGuids,
+      takenIds,
+      nextHighWater,
+    );
+    if (!identity) {
       allocationFailed = true;
       return null;
     }
-    const newNumericId = takeId();
-    if (newNumericId === null) {
-      allocationFailed = true;
-      return null;
-    }
+    nextHighWater = identity.nextHighWater;
+    const newId = identity.guid;
+    const newNumericId = identity.id;
     let raw = cloneRawDeep(tree.raw);
     raw = withRawField(raw, "guid", newId);
     raw = withRawField(raw, "id", newNumericId);
@@ -397,6 +357,75 @@ export function deleteNodes(
     ok: true,
     changed: true,
     removedIds: [...planned.removedIds],
+  };
+}
+
+/** Insert one canonical separator immediately below a non-folder target. */
+export function insertSeparatorBelow(
+  state: DocumentState,
+  targetId: NodeId,
+  env: OperationEnv,
+): OperationResult {
+  const planned = planSeparatorBelow(state, targetId);
+  if (!planned.ok) return failure(state, planned.error);
+  const { parentId, insertIndex } = planned.plan;
+
+  let now: number;
+  try {
+    now = env.now();
+  } catch {
+    return failure(state, "Could not read the timestamp for the separator.");
+  }
+  if (!Number.isSafeInteger(now) || now < 0) {
+    return failure(state, "Could not create the separator with a valid timestamp.");
+  }
+
+  const takenGuids = new Set<string>(Object.keys(state.nodes));
+  const takenIds = new Set<number>();
+  for (const node of Object.values(state.nodes)) {
+    const id = getNumericId(node);
+    if (id !== null) takenIds.add(id);
+  }
+  const created = createSeparator(
+    insertIndex,
+    now,
+    env,
+    takenGuids,
+    takenIds,
+    state.nextId,
+  );
+  if (!created) {
+    return failure(state, "Could not allocate fresh identities for the separator.");
+  }
+
+  const parent = state.nodes[parentId];
+  const newNodes: Record<NodeId, DocNode> = { ...state.nodes };
+  setOwn(newNodes, created.guid, {
+    id: created.guid,
+    kind: "separator",
+    parentId,
+    children: [],
+    raw: created.raw,
+  });
+  const children = [...parent.children];
+  children.splice(insertIndex, 0, created.guid);
+  newNodes[parentId] = {
+    ...parent,
+    children,
+    raw: touchNodeRaw(parent.raw, now),
+  };
+
+  return {
+    state: {
+      ...state,
+      nodes: newNodes,
+      nextId: Math.max(state.nextId, created.nextHighWater),
+      dirty: true,
+    },
+    ok: true,
+    changed: true,
+    insertedIds: [created.guid],
+    destinationParentId: parentId,
   };
 }
 

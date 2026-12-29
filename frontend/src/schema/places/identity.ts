@@ -85,6 +85,84 @@ export function createOperationEnv(options: OperationEnvOptions = {}): Operation
   return { now, newGuid: newGuidFn, allocId };
 }
 
+export interface FreshIdentityAllocation {
+  guid: string;
+  id: number;
+  /** Safe high-water mark to store after the allocation succeeds. */
+  nextHighWater: number;
+}
+
+/**
+ * Allocates one fresh guid/id pair using the same retry and high-water rules as
+ * subtree copy. The taken sets and returned high-water mark change only after
+ * both identities succeed. All generator/allocator exceptions are converted to
+ * a failed allocation so callers can reject the whole operation atomically.
+ */
+export function allocateFreshIdentity(
+  env: OperationEnv,
+  takenGuids: Set<string>,
+  takenIds: Set<number>,
+  nextHighWater: number,
+): FreshIdentityAllocation | null {
+  let guid: string | null = null;
+  try {
+    for (let attempt = 0; attempt < 1000; attempt += 1) {
+      const candidate = env.newGuid(takenGuids);
+      if (
+        typeof candidate === "string" &&
+        GUID_RE.test(candidate) &&
+        !takenGuids.has(candidate)
+      ) {
+        guid = candidate;
+        break;
+      }
+    }
+  } catch {
+    return null;
+  }
+  if (!guid || !Number.isSafeInteger(nextHighWater) || nextHighWater < 1) return null;
+
+  let id: number | null = null;
+  try {
+    for (let attempt = 0; attempt < 500; attempt += 1) {
+      const candidate = env.allocId();
+      if (
+        Number.isSafeInteger(candidate) &&
+        candidate >= 1 &&
+        candidate >= nextHighWater &&
+        candidate < Number.MAX_SAFE_INTEGER &&
+        !takenIds.has(candidate)
+      ) {
+        id = candidate;
+        break;
+      }
+    }
+
+    if (id === null) {
+      let fallback = nextHighWater;
+      while (takenIds.has(fallback)) {
+        if (fallback >= Number.MAX_SAFE_INTEGER - 1) return null;
+        fallback += 1;
+      }
+      if (
+        !Number.isSafeInteger(fallback) ||
+        fallback < 1 ||
+        fallback >= Number.MAX_SAFE_INTEGER
+      ) {
+        return null;
+      }
+      id = fallback;
+    }
+  } catch {
+    return null;
+  }
+
+  if (id === null || id >= Number.MAX_SAFE_INTEGER) return null;
+  takenGuids.add(guid);
+  takenIds.add(id);
+  return { guid, id, nextHighWater: id + 1 };
+}
+
 export interface IdentityTakers {
   guids: Set<string>;
   ids: Set<number>;
