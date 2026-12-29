@@ -4,7 +4,7 @@
  * returned unchanged; no JavaScript URL normalization is performed.
  */
 
-export type OpenUriScheme = "http" | "https" | "place";
+export type OpenUriScheme = "http" | "https";
 
 export type OpenUriAssessment =
   | { ok: true; uri: string; scheme: OpenUriScheme }
@@ -81,7 +81,13 @@ export function assessOpenInFirefoxUri(value: unknown): OpenUriAssessment {
   const match = SCHEME_RE.exec(value);
   if (!match) return { ok: false, reason: "Bookmark URI has no valid scheme." };
   const scheme = match[1].toLowerCase();
-  if (scheme !== "http" && scheme !== "https" && scheme !== "place") {
+  if (scheme === "place") {
+    return {
+      ok: false,
+      reason: "Firefox place: smart queries are not supported by Open in Firefox.",
+    };
+  }
+  if (scheme !== "http" && scheme !== "https") {
     return {
       ok: false,
       reason: `URI scheme "${match[1]}" is not supported by Open in Firefox.`,
@@ -89,14 +95,6 @@ export function assessOpenInFirefoxUri(value: unknown): OpenUriAssessment {
   }
 
   const remainder = value.slice(match[0].length);
-  if (scheme === "place") {
-    const query = remainder.startsWith("?") ? remainder.slice(1) : remainder;
-    if (!query) {
-      return { ok: false, reason: "Firefox place: bookmarks require a nonempty query." };
-    }
-    return { ok: true, uri: value, scheme };
-  }
-
   if (!remainder.startsWith("//")) {
     return {
       ok: false,

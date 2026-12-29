@@ -20,6 +20,8 @@ describe("getOpenInFirefoxError", () => {
 
     doc.nodes["aaaaaaaaaaaa"].raw.uri = "javascript:alert(1)";
     expect(getOpenInFirefoxError(doc, "aaaaaaaaaaaa", null, null)).toMatch(/not supported/);
+    doc.nodes["aaaaaaaaaaaa"].raw.uri = "place:parent=menu________&queryType=1";
+    expect(getOpenInFirefoxError(doc, "aaaaaaaaaaaa", null, null)).toMatch(/smart queries are not supported/);
   });
 
   it("gates only a pending URI draft/error belonging to the target", () => {

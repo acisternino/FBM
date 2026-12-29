@@ -1,6 +1,6 @@
 # Implementation change plan — Non-folder context-menu actions
 
-Status: **approved and implementation in progress (2026-12-29). The separator-only D2 exception is approved and recorded in the authoritative specification; all findings from the read-only DeepSeek Flash Latest review are incorporated below.**
+Status: **implementation in progress with HTTP(S)-only Open in Firefox scope (revised by maintainer on 2026-12-29 after the `place:` spike failed). The separator-only D2 exception is approved and recorded. Documentation and pure schema/model commits are complete; native launcher and UI wiring are being implemented. `place:` is explicitly disabled and must not be launched.**
 Repository: this project checkout (Wails v3 + Go shell + React/TypeScript frontend).
 
 ## 1. Goal
@@ -28,7 +28,7 @@ This approval is recorded here and in `docs/implementation-plan.md`; no generic 
 |---|---|
 | Row coverage | Open the menu on **all non-folder rows**: bookmarks, separators, and opaque nodes. Show both new commands and disable them individually with an explanatory tooltip when unavailable. |
 | Folder rows | Retain the existing folder context menu and “Sort by title”; do not add the two new commands to folders in this milestone. |
-| URI schemes | Support **HTTP(S) and `place:`**, subject to a real-Firefox compatibility spike. Disable `javascript:`, `data:`, `file:`, and other custom schemes with a clear reason. |
+| URI schemes | Support **HTTP(S) only**. The maintainer revised this scope on 2026-12-29 after the real-Firefox `place:` spike failed. Disable `place:`, `javascript:`, `data:`, `file:`, and other custom schemes with a clear reason. |
 | Adjacent separators | **Always insert exactly one separator** on every activation, including at the end of a folder, on an existing separator, or next to an existing separator. Consecutive separators are valid and undoable. |
 | Firefox discovery | Auto-detect Firefox using per-OS mechanisms and honor **`FIREFOX_BIN`** as an executable override (exact path, or bare name resolved on `PATH`; see §5.2). Do not add a preference UI in this milestone. |
 | Confirmation | No confirmation for either command. Opening is non-mutating; separator insertion is one small, easily undoable action. |
@@ -72,15 +72,15 @@ The store action must capture the originating `paneId`, target ID, display title
 
 The schema-layer frontend classifier and the Go defense-in-depth validator must implement the same rules and share the same test vectors:
 
-- Schemes are case-insensitive. Only `http`, `https`, and `place` are eligible, subject to the `place:` spike in §8.
+- Schemes are case-insensitive. Only `http` and `https` are eligible.
 - HTTP(S) must contain a literal `//` authority introducer. The authority component ends at the first `/`, `?`, or `#` and must contain a nonempty host after any optional userinfo/port; an empty or malformed authority is rejected. Forms such as `https:foo`, `https:/path`, and `https:///path` are not openable even though the editor’s broader URI regex may accept them for preservation/editing.
 - Reject NUL, C0/C1 control characters, Unicode White_Space code points, and U+FEFF anywhere. Use an explicit shared code-point table and test vectors rather than assuming JavaScript and Go whitespace/regex defaults are identical. Do not rewrite or normalize an accepted URI during classification.
-- For `place:`, after the case-insensitive scheme and an optional leading `?`, at least one query character must remain. Firefox remains the authority on whether the query itself is meaningful.
+- Explicitly disable `place:` smart queries with the reason “Firefox place: smart queries are not supported by Open in Firefox.” Do not pass them to the launcher. The failed spike and scope decision are recorded in §8.
 - Disable `javascript:`, `data:`, `file:`, and every other custom scheme with an explanatory tooltip/status.
 - Preserve the accepted original URI byte-for-byte when passing it to the launcher, including `&`, `%`, and Unicode characters. Do not use a `net/url` or JavaScript `URL` round-trip that could normalize it.
 - Disabled-item reasons must be exposed accessibly as described in §4, not solely through a disabled button’s native `title`.
 
-**`place:` limitation:** smart queries resolve against Firefox’s **current profile database**, not the JSON document open in FBM. A query may be empty or dangling when its referenced GUIDs are absent from that profile. FBM must not restore or modify the live Firefox profile as part of this command. Document this limitation and test both matching and missing GUID cases.
+**`place:` decision:** smart queries resolve against Firefox’s **current profile database**, not the JSON document open in FBM. More importantly, the real-Firefox spike produced “Problem loading page” for both matching and missing queries. The maintainer therefore revised Open in Firefox to **HTTP(S) only** on 2026-12-29. `place:` bookmarks remain editable/preserved in the document but are never launched by this command. Any future support requires a new proposal and successful compatibility evidence.
 
 More generally, this command opens the URI in FBM’s document; it does not prove that the same bookmark or URI is installed in Firefox.
 
@@ -240,17 +240,17 @@ Implementation and review must explicitly cover:
 - Built-in root contents allowed; document/extra roots rejected; target lock checked separately from `validateDestination`-style parent editability.
 - Opaque targets, locked opaque targets, and children whose direct parent is opaque.
 - GUID **and** ID thrown allocation failures with atomic rejection. Maximum-depth coverage is defensive only and must use a clearly labelled invalid synthetic state.
-- The complete shared URI contract in both languages: case-insensitive schemes, literal HTTP(S) `//` plus host, controls/NUL/whitespace, nonempty `place:` query, and unchanged `%`/Unicode/shell-metacharacter arguments.
-- Firefox missing during preflight, invalid exact-path and bare-name overrides, already running versus not running, and default-profile/`place:` mismatch.
+- The complete shared URI contract in both languages: case-insensitive HTTP(S) schemes, literal `//` plus host, controls/NUL/whitespace, explicit `place:` rejection, and unchanged `%`/Unicode/shell-metacharacter arguments.
+- Firefox missing during preflight, invalid exact-path and bare-name overrides, and already running versus not running. `place:` must remain disabled rather than reaching these launcher paths.
 - Valid URI draft auto-commit on tree-focus blur, invalid matching URI draft/error, non-URI drafts/errors, target-different-from-selection, and asynchronous launcher completion after open/reload/repair/document replacement.
 - Menu scrolling/virtualization, every document/history invalidation path, stale targets, accessible disabled reasons, disabled-item keyboard navigation, and viewport edges.
 - Dual-pane selection/cursor/active-pane restoration, exact identity/timestamp restoration, dirty tracking, and high-water IDs. Anchor and scroll are explicitly **not** restored by the existing `ViewFocus` contract.
 - Open never marking the document dirty or creating history.
 - Existing folder sorting except for the intentional uniform originating-pane active/focus policy, and native text-input context menus remaining unaffected.
 
-## 8. Firefox compatibility spike
+## 8. Firefox compatibility spike and scope decision
 
-Before committing to `place:` support, run a manual real-Firefox spike on available platforms:
+The required spike used the following procedure on Linux; equivalent per-OS checks remain manual release work:
 
 1. Launch an HTTP(S) URL with Firefox already running and with Firefox not running.
 2. Verify exact new-tab arguments for direct Linux/Windows executables and the discovered macOS bundle executable, plus missing-application preflight errors.
@@ -259,7 +259,18 @@ Before committing to `place:` support, run a manual real-Firefox spike on availa
 5. Verify auto-discovery, exact-path and bare-name `FIREFOX_BIN` overrides, invalid overrides, and macOS missing-application preflight. Cover both Windows registry views where applicable.
 6. Record how the tested Firefox version handles consecutive and trailing separators so acceptance expectations do not assume normalization behavior that was not observed.
 
-If Firefox cannot open `place:` reliably, stop and report the evidence. Do not silently drop the agreed scope, convert the query, or substitute the default browser; obtain a maintainer decision before proceeding.
+### Spike result on 2026-12-29 — compatibility gate failed
+
+A local-only real-Firefox spike used Firefox **162.0.2**, a disposable profile, and Marionette chrome inspection. The fixture import succeeded (6 bookmarks). Results:
+
+- HTTP(S) startup opening passed with the exact local URI, including `&` query content and the expected page title.
+- `place:parent=menu________&queryType=1` opened a tab with the expected `place:` URI but title **“Problem loading page”**, even though `menu________` and the query bookmark had just been restored into that explicitly selected profile.
+- A missing-GUID `place:` query also produced **“Problem loading page”**.
+- The existing-instance headless handoff check was inconclusive/failed: the second headless process reported that Firefox was already running but not responding, and the original instance remained on `about:blank` for both HTTP and `place:` attempts.
+
+Therefore `place:` must not be represented as working command-line support. HTTP(S) startup behavior is proven only for the tested headless Linux case; real-WebView and per-OS checks remain outstanding. The temporary spike script and profiles were outside the repository, and its Firefox processes/local server were shut down.
+
+**Maintainer decision on 2026-12-29:** revise Open in Firefox to **HTTP(S) only**. `place:` is explicitly disabled in the frontend classifier and must also be rejected by the Go validator. Do not convert smart queries, substitute the default browser, or claim that they work. Any future `place:` support requires a new proposal and successful compatibility evidence.
 
 ## 9. Tests and verification
 
@@ -276,7 +287,7 @@ If Firefox cannot open `place:` reliably, stop and report the evidence. Do not s
 
 ### 9.2 Go tests
 
-- The same URI contract vectors as the frontend: case-insensitive schemes, literal HTTP(S) `//` plus host, controls/NUL/whitespace, nonempty `place:` query, rejected schemes, and unchanged original argument passing.
+- The same URI contract vectors as the frontend: case-insensitive HTTP(S) schemes, literal `//` plus host, controls/NUL/whitespace, explicit `place:` and other rejected schemes, and unchanged original argument passing.
 - Direct no-shell command construction, including URLs containing shell metacharacters, `%`, and Unicode.
 - Exact-path versus bare-name `FIREFOX_BIN` resolution, discovery order, missing executable/preflight failure, invalid override without fallback, and process-start errors using injected fakes.
 - macOS discovery/preflight failure must be returned before “launch requested”; do not test only `cmd.Start()` for an `open` helper. Cover Windows registry-view selection with injectable abstractions where possible.
@@ -317,12 +328,12 @@ make build
 
 `make test-firefox` currently exits successfully with `SKIP` when `/usr/bin/firefox` is absent and no override is supplied. **A skip is not a pass**: final verification must explicitly distinguish “8/8 passed” from “not run/skipped” and identify the Firefox binary/profile used.
 
-Real-WebView/per-OS checks remain explicit: HTTP and `place:` opening with Firefox running/not running, matching/missing smart-query GUIDs in an explicitly selected disposable profile, auto-discovery/preflight, exact-path/bare-name/invalid `FIREFOX_BIN`, missing-Firefox errors, and originating-pane context-menu keyboard/focus behavior. State clearly which platforms were and were not tested.
+Real-WebView/per-OS checks remain explicit: HTTP(S) opening with Firefox running/not running, auto-discovery/preflight, exact-path/bare-name/invalid `FIREFOX_BIN`, missing-Firefox errors, verification that `place:` is disabled without a launcher call, and originating-pane context-menu keyboard/focus behavior. State clearly which platforms were and were not tested.
 
 ## 10. Documentation updates after implementation
 
 - `docs/implementation-plan.md`: record the approved D2 exception; update scope, operations, context-menu/keyboard sections, architecture/layout, testing, milestones, decisions, and risks.
-- `README.md`: document both commands, supported schemes, undo behavior, Firefox discovery/override, and the live-profile/`place:` limitation.
+- `README.md`: document both commands, HTTP(S)-only opening, explicit `place:` rejection and spike evidence, undo behavior, and Firefox discovery/override.
 - `AGENTS.md`: update current status and guardrails only after implementation; change Firefox acceptance from seven to eight cases.
 - `docs/milestones.md`: append the milestone and actual verification results.
 - `docs/m9-acceptance.md`: add the eighth restore case and manual Open in Firefox checklist.
@@ -330,14 +341,15 @@ Real-WebView/per-OS checks remain explicit: HTTP and `place:` opening with Firef
 
 ## 11. Suggested implementation order / Conventional Commits
 
-The maintainer approved this revised plan on 2026-12-29. Implement in this order:
+The maintainer approved the plan on 2026-12-29 and subsequently narrowed Open to HTTP(S) only after the spike. Implement in this order:
 
-1. `docs: approve separator-only creation exception` — record the maintainer approval granted on 2026-12-29 and the uniform originating-pane policy in the authoritative specification.
-2. `feat: add separator-below operation` — schema factory, pure planning/operation, shared identity allocation with thrown-error atomicity, unit tests.
-3. `feat: add native Firefox launcher` — Go service, per-OS discovery/preflight, provider/fake wiring, regenerated tracked bindings, Go tests.
-4. `feat: extend tree context menu actions` — store/commands/UI/CSS, generation invalidation, uniform pane/focus policy, and component/store tests.
-5. `test: cover context menu and separator Firefox acceptance` — Playwright and eighth Firefox restore case.
-6. `docs: document context menu actions` — final documentation and actual verification record, explicitly distinguishing Firefox passes from skips.
+1. `docs: approve separator-only creation exception` — completed; records D2 and the uniform originating-pane policy.
+2. `feat: add separator and open-uri model` — completed; schema factory, pure planning/operation, shared identity allocation, URI classifier, and unit tests.
+3. `fix: restrict Firefox opening to HTTP(S)` — record the spike/scope decision and explicitly reject `place:` in both validators.
+4. `feat: add native Firefox launcher` — Go service, per-OS discovery/preflight, provider/fake wiring, regenerated tracked bindings, Go tests.
+5. `feat: extend tree context menu actions` — store/commands/UI/CSS, generation invalidation, uniform pane/focus policy, and component/store tests.
+6. `test: cover context menu and separator Firefox acceptance` — Playwright and eighth Firefox restore case.
+7. `docs: document context menu actions` — final documentation and actual verification record, explicitly distinguishing Firefox passes from skips.
 
 Stop at the milestone boundary for maintainer review. No system dependency installation is expected; follow the tooling approval rule if anything is missing.
 
@@ -350,7 +362,7 @@ Stop at the milestone boundary for maintainer review. No system dependency insta
 - [ ] Opening/cancelling/Open/Add/Sort all follow the uniform originating-pane focus/active contract; `viewBefore`/`viewAfter` restore the supported active-pane/selection/cursor state correctly.
 - [ ] Open uses the clicked bookmark’s committed supported URI, applies target+URI-specific draft gating after blur/commit ordering, launches Firefox without shell invocation, and never mutates document contents/history/dirty state.
 - [ ] Frontend and Go pass identical URI-contract vectors and preserve accepted original URI bytes.
-- [ ] HTTP(S) and `place:` behavior is proven in real Firefox with the intended profile, or any blocker is reported for a maintainer decision.
+- [ ] HTTP(S) behavior is proven in real Firefox with the intended profile; `place:` is explicitly disabled in both validators, never reaches the launcher, and the failed spike/scope decision remains documented.
 - [ ] Firefox auto-discovery/preflight and exact-path/bare-name/invalid `FIREFOX_BIN` failures are clear, including macOS missing-application detection; live-profile smart-query limitations are documented.
 - [ ] Every Add activation inserts exactly one canonical separator, in deterministic raw key order, immediately below the target, including end/consecutive cases, with the specified status message.
 - [ ] Lock, parent, visibility, and thrown GUID/ID allocation failures are atomic; any depth test is labelled as invalid-state defense coverage.

@@ -12,9 +12,6 @@ describe("assessOpenInFirefoxUri", () => {
     "https://[::1]",
     "https://[::1]:8443/a",
     "https://bücher.example/✓",
-    "place:parent=menu________&queryType=1",
-    "PLACE:?parent=menu________",
-    "place:?x",
   ])("accepts supported URI %s without normalization", (uri) => {
     const result = assessOpenInFirefoxUri(uri);
     expect(result.ok).toBe(true);
@@ -56,13 +53,15 @@ describe("assessOpenInFirefoxUri", () => {
     "file:///etc/passwd",
     "ftp://example.com/file",
     "custom:value",
+    "place:parent=menu________&queryType=1",
+    "PLACE:?parent=menu________",
     "place:",
     "place:?",
   ])("rejects unsupported or unsafe URI %s", (uri) => {
     expect(assessOpenInFirefoxUri(uri).ok).toBe(false);
   });
 
-  it("returns actionable scheme, authority, place query, and code-point reasons", () => {
+  it("returns actionable scheme, authority, smart-query, and code-point reasons", () => {
     expect(assessOpenInFirefoxUri("javascript:alert(1)")).toMatchObject({
       ok: false,
       reason: expect.stringContaining("javascript"),
@@ -75,9 +74,9 @@ describe("assessOpenInFirefoxUri", () => {
       ok: false,
       reason: expect.stringContaining("authority"),
     });
-    expect(assessOpenInFirefoxUri("place:?")).toMatchObject({
+    expect(assessOpenInFirefoxUri("place:parent=menu________&queryType=1")).toMatchObject({
       ok: false,
-      reason: expect.stringContaining("nonempty query"),
+      reason: expect.stringContaining("smart queries are not supported"),
     });
     expect(assessOpenInFirefoxUri("https://example.com/\u00a0")).toMatchObject({
       ok: false,
