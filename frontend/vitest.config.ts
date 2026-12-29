@@ -8,5 +8,7 @@ export default defineConfig({
     setupFiles: ["./src/test/setup.ts"],
     include: ["src/**/*.test.{ts,tsx}"],
     css: true,
+    // Bound jsdom concurrency to avoid CPU/memory contention on developer hosts.
+    maxWorkers: 4,
   },
 });
