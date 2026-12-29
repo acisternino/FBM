@@ -44,6 +44,7 @@ import {
   applyDrop,
   deleteNodes,
   editNode as editNodeOperation,
+  insertFolderInside,
   insertSeparatorBelow,
   moveNodes,
   type NodeEditPatch,
@@ -291,6 +292,7 @@ export interface AppStoreState {
   openContextMenuForCursor(): boolean;
   closeContextMenu(): void;
   openInFirefox(paneId: PaneId, targetId: NodeId): Promise<boolean>;
+  addFolderInside(paneId: PaneId, targetId: NodeId): boolean;
   addSeparatorBelow(paneId: PaneId, targetId: NodeId): boolean;
   sortFolder(folderId: NodeId, paneId?: PaneId): boolean;
   dropNodes(
@@ -2108,6 +2110,75 @@ export function createAppStore(provider: FileProvider) {
           }
           return false;
         }
+      },
+
+      addFolderInside(paneId, targetId) {
+        const state = get();
+        const doc = presentDoc();
+        if (!doc || state.repair || !state.history) {
+          return failContextAction(paneId, "Add folder failed: no editable document is open.");
+        }
+        if (!contextTargetIsVisible(state, paneId, targetId)) {
+          return failContextAction(
+            paneId,
+            "Add folder failed: context menu target is no longer visible.",
+          );
+        }
+        const env = createOperationEnv({
+          now: () => Date.now() * 1000,
+          nextId: doc.nextId,
+        });
+        const result = insertFolderInside(doc, targetId, env);
+        if (!result.ok) {
+          return failContextAction(
+            paneId,
+            `Add folder failed: ${result.error ?? "rejected"}`,
+          );
+        }
+        const insertedIds = result.insertedIds ?? [];
+        const parentId = result.destinationParentId ?? targetId;
+        if (insertedIds.length !== 1 || !parentId) {
+          return failContextAction(paneId, "Add folder failed: invalid operation result.");
+        }
+
+        const nextDoc = result.state;
+        const beforeFocus = snapshotViewFocus(state.view);
+        const otherPane: PaneId = paneId === "left" ? "right" : "left";
+        const nextPanes = { ...state.view.panes };
+        nextPanes[paneId] = selectInsertedInPane(
+          nextDoc,
+          state.view.panes[paneId],
+          parentId,
+          insertedIds,
+        );
+        nextPanes[otherPane] = reconcilePaneState(
+          nextDoc,
+          state.view.panes[otherPane],
+          state.view.panes[otherPane].expanded,
+        );
+        const nextView: ViewState = { activePane: paneId, panes: nextPanes };
+        const afterFocus = snapshotViewFocus(nextView);
+        const history = commitHistory(state.history, nextDoc, {
+          label: "Add folder",
+          viewBefore: beforeFocus,
+          viewAfter: afterFocus,
+        });
+        const target = doc.nodes[targetId];
+        const label = getDisplayName(target) || "(untitled)";
+        const undoShortcut = isMacPlatform() ? "Cmd+Z" : "Ctrl+Z";
+        set({
+          history,
+          view: nextView,
+          clipboard: reconcileClipboard(nextDoc, state.clipboard),
+          contextMenu: null,
+          pendingEditorError: null,
+          pendingEditorDraft: null,
+          focusFieldRequest: null,
+          inspectorOpen: true,
+          focusTreeRequest: state.focusTreeRequest + 1,
+          status: nextStatus(`Added folder inside "${label}" — ${undoShortcut} to undo`),
+        });
+        return true;
       },
 
       addSeparatorBelow(paneId, targetId) {

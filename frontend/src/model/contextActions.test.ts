@@ -249,6 +249,189 @@ describe("Add separator below store action", () => {
   });
 });
 
+describe("New folder inside store action", () => {
+  it("appends once, focuses the originating pane, reconciles both panes and restores undo/redo state", async () => {
+    const provider = richProvider();
+    const store = await openRichStore(provider);
+    store.getState().selectRow("left", "aaaaaaaaaaaa");
+    expect(store.getState().copySelection()).toBe(true);
+    const clipboard = store.getState().clipboard;
+    store.getState().selectRow("right", "dddddddddddd");
+    store.getState().setInspectorOpen(false);
+    const focusBefore = store.getState().focusTreeRequest;
+    const nextId = store.getState().history!.present.nextId;
+    const leftExpandedBefore = new Set(store.getState().view.panes.left.expanded);
+    expect(store.getState().openContextMenu("left", "menu________", { x: 1, y: 2 })).toBe(true);
+    expect(store.getState().view.activePane).toBe("right");
+    expect(store.getState().addFolderInside("left", "menu________")).toBe(true);
+
+    let state = store.getState();
+    const menuChildren = state.history!.present.nodes["menu________"].children;
+    const createdId = menuChildren[menuChildren.length - 1];
+    expect(createdId).not.toBe("menu________");
+    expect(menuChildren).toEqual([
+      "aaaaaaaaaaaa",
+      "ssssssssssss",
+      "bbbbbbbbbbbb",
+      "ffffffffffff",
+      "dddddddddddd",
+      createdId,
+    ]);
+    const createdRaw = state.history!.present.nodes[createdId].raw;
+    expect(createdRaw).toEqual({
+      guid: createdId,
+      title: "New folder",
+      index: 5,
+      dateAdded: expect.any(Number),
+      lastModified: expect.any(Number),
+      id: nextId,
+      typeCode: 2,
+      type: "text/x-moz-place-container",
+    });
+    expect(createdRaw.dateAdded).toBe(createdRaw.lastModified);
+    expect(state.history!.present.nodes[createdId]).toMatchObject({
+      kind: "folder",
+      parentId: "menu________",
+      children: [],
+    });
+    expect(state.history!.past[state.history!.past.length - 1]?.label).toBe("Add folder");
+    expect(state.view.activePane).toBe("left");
+    expect(state.view.panes.left.expanded.has("menu________")).toBe(true);
+    expect(leftExpandedBefore.has("menu________")).toBe(true);
+    expect(state.view.panes.left.selection).toEqual([createdId]);
+    expect(state.view.panes.left.cursorId).toBe(createdId);
+    expect(state.view.panes.left.anchorId).toBe(createdId);
+    expect(state.view.panes.right.selection).toEqual(["dddddddddddd"]);
+    expect(state.view.panes.right.cursorId).toBe("dddddddddddd");
+    expect(state.view.panes.right.expanded.has("menu________")).toBe(true);
+    expect(state.inspectorOpen).toBe(true);
+    expect(state.focusTreeRequest).toBe(focusBefore + 1);
+    expect(state.contextMenu).toBeNull();
+    expect(state.clipboard).toBe(clipboard);
+    expect(state.history!.present.nextId).toBe(nextId + 1);
+    expect(state.status?.text).toBe(
+      `Added folder inside "Bookmarks Menu" — ${isMacPlatform() ? "Cmd+Z" : "Ctrl+Z"} to undo`,
+    );
+    expect(isAppDirty(state)).toBe(true);
+
+    store.getState().setPaneScrollTop("left", 999);
+    store.getState().undo();
+    state = store.getState();
+    expect(state.history!.present.nodes[createdId]).toBeUndefined();
+    expect(state.history!.present.nodes["menu________"].children).toEqual([
+      "aaaaaaaaaaaa",
+      "ssssssssssss",
+      "bbbbbbbbbbbb",
+      "ffffffffffff",
+      "dddddddddddd",
+    ]);
+    expect(state.view.activePane).toBe("right");
+    expect(state.view.panes.left.selection).toEqual(["aaaaaaaaaaaa"]);
+    expect(state.view.panes.left.cursorId).toBe("aaaaaaaaaaaa");
+    expect(state.view.panes.left.anchorId).toBe("aaaaaaaaaaaa");
+    expect(state.view.panes.left.scrollTop).toBe(999);
+    expect(state.view.panes.right.selection).toEqual(["dddddddddddd"]);
+    expect(state.history!.present.nextId).toBe(nextId + 1);
+    expect(isAppDirty(state)).toBe(false);
+
+    store.getState().redo();
+    state = store.getState();
+    expect(state.history!.present.nodes["menu________"].children.slice(-1)).toEqual([
+      createdId,
+    ]);
+    expect(state.history!.present.nodes[createdId].raw).toEqual(createdRaw);
+    expect(state.view.activePane).toBe("left");
+    expect(state.view.panes.left.selection).toEqual([createdId]);
+    expect(state.view.panes.left.cursorId).toBe(createdId);
+    expect(state.view.panes.left.anchorId).toBe(createdId);
+    expect(state.history!.present.nextId).toBe(nextId + 1);
+    expect(isAppDirty(state)).toBe(true);
+  });
+
+  it("creates inside built-in roots, preserves duplicate titles and clears stale editor state", async () => {
+    const provider = richProvider();
+    const store = await openRichStore(provider);
+    store.setState({
+      pendingEditorError: {
+        nodeId: "aaaaaaaaaaaa",
+        field: "uri",
+        error: "stale error",
+      },
+      pendingEditorDraft: { nodeId: "aaaaaaaaaaaa", field: "title" },
+      focusFieldRequest: { nodeId: "aaaaaaaaaaaa", field: "title", nonce: 3 },
+    });
+    expect(store.getState().openContextMenu("left", "toolbar_____", { x: 1, y: 2 })).toBe(true);
+    expect(store.getState().addFolderInside("left", "toolbar_____")).toBe(true);
+    let state = store.getState();
+    const toolbarChildren = state.history!.present.nodes["toolbar_____"].children;
+    const firstId = toolbarChildren[toolbarChildren.length - 1];
+    expect(state.history!.present.nodes[firstId].raw.title).toBe("New folder");
+    expect(state.history!.present.nodes[firstId].children).toEqual([]);
+    expect(state.view.panes.left.expanded.has("toolbar_____")).toBe(true);
+    expect(state.status?.text).toBe(
+      `Added folder inside "Bookmarks Toolbar" — ${isMacPlatform() ? "Cmd+Z" : "Ctrl+Z"} to undo`,
+    );
+    expect(state.pendingEditorError).toBeNull();
+    expect(state.pendingEditorDraft).toBeNull();
+    expect(state.focusFieldRequest).toBeNull();
+    expect(state.contextMenu).toBeNull();
+
+    expect(store.getState().openContextMenu("left", "toolbar_____", { x: 1, y: 2 })).toBe(true);
+    expect(store.getState().addFolderInside("left", "toolbar_____")).toBe(true);
+    state = store.getState();
+    const children = state.history!.present.nodes["toolbar_____"].children;
+    const secondId = children[children.length - 1];
+    expect(secondId).not.toBe(firstId);
+    expect(state.history!.present.nodes[secondId].raw.title).toBe("New folder");
+    expect(children.slice(-2)).toEqual([firstId, secondId]);
+    expect(state.history!.past.map((entry) => entry.label)).toEqual([
+      "Add folder",
+      "Add folder",
+    ]);
+    expect(isAppDirty(state)).toBe(true);
+  });
+
+  it("rejects stale, invisible, non-folder, extra-root and repair targets without mutation", async () => {
+    const provider = richProvider();
+    const store = await openRichStore(provider);
+    const history = store.getState().history;
+    const nextId = history!.present.nextId;
+
+    expect(store.getState().addFolderInside("left", "missing________")).toBe(false);
+    expect(store.getState().history).toBe(history);
+    expect(store.getState().status?.text).toMatch(/no longer visible/);
+
+    expect(
+      store.getState().openContextMenu("left", "ffffffffffff", { x: 1, y: 2 }),
+    ).toBe(true);
+    store.getState().toggleExpanded("left", "menu________");
+    expect(store.getState().contextMenu).toBeNull();
+    expect(store.getState().addFolderInside("left", "ffffffffffff")).toBe(false);
+    expect(store.getState().history).toBe(history);
+    expect(store.getState().status?.text).toMatch(/no longer visible/);
+
+    store.getState().toggleExpanded("left", "menu________");
+    expect(store.getState().addFolderInside("left", "aaaaaaaaaaaa")).toBe(false);
+    expect(store.getState().status?.text).toMatch(/folder rows/);
+    expect(store.getState().history).toBe(history);
+    expect(store.getState().history!.present.nextId).toBe(nextId);
+    expect(isAppDirty(store.getState())).toBe(false);
+
+    const broken = createValidPlacesDoc();
+    const menu = findChild(broken, "menu________")!;
+    const bookmark = (menu.children as Record<string, unknown>[])[0];
+    delete bookmark.guid;
+    store.getState().loadOpenedFile(
+      openedFile(JSON.stringify(broken), "/virtual/broken.json"),
+    );
+    expect(store.getState().repair).not.toBeNull();
+    const repairHistory = store.getState().history;
+    expect(store.getState().addFolderInside("left", "menu________")).toBe(false);
+    expect(store.getState().history).toBe(repairHistory);
+    expect(store.getState().status?.text).toMatch(/no editable document/);
+  });
+});
+
 describe("context menu invalidation", () => {
   it("closes on view, scroll, and document edits while pending edits revalidate in place", async () => {
     const provider = richProvider();

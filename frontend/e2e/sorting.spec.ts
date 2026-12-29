@@ -50,8 +50,9 @@ test("folder context menu sorts separator-delimited sections with undo/redo and 
   // without changing selection, and leaves both panes' selections/cursors alone.
   await page.getByTestId(`tree-row-left-${MENU}`).click({ button: "right" });
   await expect(page.getByTestId("context-menu")).toBeVisible();
+  await expect(page.getByTestId("context-menu-new-folder")).toBeEnabled();
   await expect(page.getByTestId("context-menu-sort")).toBeEnabled();
-  await expect(page.getByTestId("context-menu-sort")).toBeFocused();
+  await expect(page.getByTestId("context-menu-new-folder")).toBeFocused();
   await expect(page.getByTestId(`tree-row-left-${MENU}`)).toHaveAttribute(
     "data-context-target",
     "true",
@@ -131,6 +132,8 @@ test("folder context menu sorts separator-delimited sections with undo/redo and 
   await page.getByTestId(`tree-row-right-${MENU}`).click();
   await page.keyboard.press("Shift+F10");
   await expect(page.getByTestId("context-menu")).toBeVisible();
+  await expect(page.getByTestId("context-menu-new-folder")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
   await expect(page.getByTestId("context-menu-sort")).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("context-menu")).toHaveCount(0);

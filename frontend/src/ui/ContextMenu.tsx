@@ -6,6 +6,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { canSortFolder } from "../model/sort";
+import { planFolderInside } from "../model/folder";
 import { planSeparatorBelow } from "../model/separator";
 import { getOpenInFirefoxError } from "../model/openInFirefox";
 import type { PaneId } from "../model/store";
@@ -19,7 +20,7 @@ function focusPaneTree(paneId: PaneId): void {
 }
 
 interface ContextItem {
-  id: "sort" | "open" | "add";
+  id: "new-folder" | "sort" | "open" | "add";
   label: string;
   testId: string;
   enabled: boolean;
@@ -44,6 +45,21 @@ export function ContextMenu() {
     const paneId = contextMenu.paneId;
     const targetId = contextMenu.targetId;
     if (targetNode.kind === "folder") {
+      const folderTitle = getDisplayName(targetNode) || "(untitled)";
+      const folderPlan = planFolderInside(doc, targetId);
+      items.push({
+        id: "new-folder",
+        label: "New folder inside",
+        testId: "context-menu-new-folder",
+        enabled: folderPlan.ok,
+        description: folderPlan.ok
+          ? `Create a new folder at the end of "${folderTitle}"`
+          : folderPlan.error,
+        action: () => {
+          store.getState().addFolderInside(paneId, targetId);
+          focusPaneTree(paneId);
+        },
+      });
       const sortable = canSortFolder(doc, targetId);
       items.push({
         id: "sort",

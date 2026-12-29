@@ -469,8 +469,11 @@ describe("Milestone 3 application shell", () => {
     const menuRow = screen.getByTestId("tree-row-left-menu________");
     expect(fireEvent.contextMenu(menuRow, { clientX: 120, clientY: 80 })).toBe(false);
     expect(screen.getByTestId("context-menu")).toBeInTheDocument();
+    expect(screen.getByTestId("context-menu-new-folder")).toBeEnabled();
     expect(screen.getByTestId("context-menu-sort")).toBeEnabled();
-    await waitFor(() => expect(screen.getByTestId("context-menu-sort")).toHaveFocus());
+    await waitFor(() =>
+      expect(screen.getByTestId("context-menu-new-folder")).toHaveFocus(),
+    );
     // Right-click highlights the target row without changing selection.
     expect(menuRow).toHaveAttribute("data-context-target", "true");
     expect(menuRow).not.toHaveAttribute("data-selected", "true");
@@ -510,7 +513,9 @@ describe("Milestone 3 application shell", () => {
     selectRow("left", "menu________");
     await user.keyboard("{Shift>}{F10}{/Shift}");
     expect(screen.getByTestId("context-menu")).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByTestId("context-menu-sort")).toHaveFocus());
+    await waitFor(() =>
+      expect(screen.getByTestId("context-menu-new-folder")).toHaveFocus(),
+    );
     await user.keyboard("{Escape}");
     expect(screen.queryByTestId("context-menu")).not.toBeInTheDocument();
     expect(leftPane.querySelector('[role="tree"]')).toHaveFocus();

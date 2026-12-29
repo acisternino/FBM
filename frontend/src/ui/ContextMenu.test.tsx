@@ -6,7 +6,9 @@ import { createFakeFileProvider } from "../platform/fake";
 import { isMacPlatform } from "../keys/platform";
 import {
   createRichPlacesDoc,
+  createValidPlacesDoc,
   findChild,
+  makeFolder,
   makeOpaque,
 } from "../schema/places/fixtures/builders";
 
@@ -183,5 +185,179 @@ describe("non-folder context menu components", () => {
     rightClick("left", "opaqueaaaaaa");
     expect(screen.getByTestId("context-menu-open")).toBeDisabled();
     expect(screen.getByTestId("context-menu-add-separator")).toBeEnabled();
+  });
+});
+
+describe("folder context menu New folder inside", () => {
+  it("puts creation first and appends one default folder from a multi-selection with tree focus", async () => {
+    const { user } = await renderRichApp();
+    expand("left", "menu________");
+    expand("right", "menu________");
+    select("left", "aaaaaaaaaaaa");
+    const separator = screen.getByTestId("tree-row-left-ssssssssssss");
+    fireEvent.pointerDown(separator, { button: 0, pointerId: 2, shiftKey: true });
+    fireEvent.pointerUp(separator, { button: 0, pointerId: 2, shiftKey: true });
+    await waitFor(() => expect(screen.getByTestId("status-selection")).toHaveTextContent("Left: 2 selected"));
+    select("right", "dddddddddddd");
+
+    rightClick("left", "menu________");
+    const menu = screen.getByTestId("context-menu");
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+      "New folder inside",
+      "Sort by title",
+    ]);
+    const newFolder = screen.getByTestId("context-menu-new-folder");
+    const sort = screen.getByTestId("context-menu-sort");
+    await waitFor(() => expect(newFolder).toHaveFocus());
+    expect(sort).toBeEnabled();
+
+    await user.click(newFolder);
+    await waitFor(() => expect(screen.queryByTestId("context-menu")).not.toBeInTheDocument());
+    const rows = leftRowIds();
+    const createdId = rows[6];
+    expect(rows).toEqual([
+      "menu________",
+      "aaaaaaaaaaaa",
+      "ssssssssssss",
+      "bbbbbbbbbbbb",
+      "ffffffffffff",
+      "dddddddddddd",
+      createdId,
+      "toolbar_____",
+      "unfiled_____",
+      "mobile______",
+    ]);
+    const created = screen.getByTestId(`tree-row-left-${createdId}`);
+    expect(created).toHaveAttribute("data-selected", "true");
+    expect(created).toHaveAttribute("data-cursor", "true");
+    expect(created).toHaveTextContent("New folder");
+    expect(screen.getByTestId("pane-left")).toHaveAttribute("data-active", "true");
+    expect(screen.getByTestId("pane-left").querySelector('[role="tree"]')).toHaveFocus();
+    expect(screen.getByTestId("inspector")).toHaveAttribute("data-open", "true");
+    expect(screen.getByTestId("inspector-title")).toHaveValue("New folder");
+    expect(screen.getByTestId("inspector-title")).not.toHaveFocus();
+    expect(screen.getByTestId("inspector-type")).toHaveTextContent("Folder");
+    expect(screen.getByTestId("tree-row-right-dddddddddddd")).toHaveAttribute(
+      "data-selected",
+      "true",
+    );
+    expect(screen.getByTestId("status-message")).toHaveTextContent(
+      `Added folder inside "Bookmarks Menu" — ${isMacPlatform() ? "Cmd+Z" : "Ctrl+Z"} to undo`,
+    );
+  });
+
+  it("supports Shift+F10 and Menu keyboard creation including built-in roots", async () => {
+    const { user } = await renderRichApp();
+    expand("left", "menu________");
+    select("left", "menu________");
+    await user.keyboard("{Shift>}{F10}{/Shift}");
+    const newFolder = screen.getByTestId("context-menu-new-folder");
+    const sort = screen.getByTestId("context-menu-sort");
+    await waitFor(() => expect(newFolder).toHaveFocus());
+    await user.keyboard("{ArrowDown}");
+    expect(sort).toHaveFocus();
+    await user.keyboard("{ArrowUp}");
+    expect(newFolder).toHaveFocus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByTestId("context-menu")).not.toBeInTheDocument());
+    let rows = leftRowIds();
+    const menuIndex = rows.indexOf("menu________");
+    const firstCreated = rows[menuIndex + 6];
+    expect(rows.slice(menuIndex, menuIndex + 7)).toEqual([
+      "menu________",
+      "aaaaaaaaaaaa",
+      "ssssssssssss",
+      "bbbbbbbbbbbb",
+      "ffffffffffff",
+      "dddddddddddd",
+      firstCreated,
+    ]);
+    expect(screen.getByTestId(`tree-row-left-${firstCreated}`)).toHaveAttribute(
+      "data-selected",
+      "true",
+    );
+
+    const toolbarRow = screen.getByTestId("tree-row-left-toolbar_____");
+    fireEvent.pointerDown(toolbarRow, { button: 0, pointerId: 1 });
+    fireEvent.pointerUp(toolbarRow, { button: 0, pointerId: 1 });
+    expect(screen.getByTestId("pane-left").querySelector('[role="tree"]')).toHaveFocus();
+    fireEvent.keyDown(screen.getByTestId("pane-left").querySelector('[role="tree"]')!, {
+      key: "ContextMenu",
+    });
+    const builtinNewFolder = screen.getByTestId("context-menu-new-folder");
+    await waitFor(() => expect(builtinNewFolder).toHaveFocus());
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByTestId("context-menu")).not.toBeInTheDocument());
+    rows = leftRowIds();
+    const toolbarIndex = rows.indexOf("toolbar_____");
+    const builtinCreated = rows[toolbarIndex + 2];
+    expect(rows.slice(toolbarIndex, toolbarIndex + 3)).toEqual([
+      "toolbar_____",
+      "eeeeeeeeeeee",
+      builtinCreated,
+    ]);
+    expect(builtinCreated).not.toBe(firstCreated);
+    expect(screen.getByTestId(`tree-row-left-${builtinCreated}`)).toHaveAttribute(
+      "data-selected",
+      "true",
+    );
+    expect(screen.getByTestId("inspector-title")).toHaveValue("New folder");
+    expect(screen.getByTestId("status-message")).toHaveTextContent(
+      'Added folder inside "Bookmarks Toolbar"',
+    );
+  });
+
+  it("shows accessible disabled reasons and focuses the first enabled item", async () => {
+    const raw = createValidPlacesDoc();
+    const children = raw.children as Record<string, unknown>[];
+    children.push(
+      makeFolder({
+        guid: "tagsfolder12",
+        title: "Legacy tags",
+        root: "tagsFolder",
+        index: 4,
+        id: 90,
+      }),
+    );
+    const { user } = await renderRichApp(JSON.stringify(raw));
+    rightClick("left", "tagsfolder12");
+    const disabledNew = screen.getByTestId("context-menu-new-folder");
+    const disabledSort = screen.getByTestId("context-menu-sort");
+    expect(disabledNew).toBeDisabled();
+    expect(disabledSort).toBeDisabled();
+    const newReason = document.getElementById(disabledNew.getAttribute("aria-describedby")!);
+    expect(newReason).toHaveTextContent("read-only");
+    const sortReason = document.getElementById(disabledSort.getAttribute("aria-describedby")!);
+    expect(sortReason).toHaveTextContent(/no section/i);
+    await waitFor(() => expect(screen.getByTestId("context-menu")).toHaveFocus());
+    await user.keyboard("{Escape}");
+
+    rightClick("left", "unfiled_____");
+    const enabledNew = screen.getByTestId("context-menu-new-folder");
+    const stillDisabledSort = screen.getByTestId("context-menu-sort");
+    expect(enabledNew).toBeEnabled();
+    expect(stillDisabledSort).toBeDisabled();
+    await waitFor(() => expect(enabledNew).toHaveFocus());
+  });
+
+  it("clears stale pending editor state instead of attaching it to the new folder", async () => {
+    const { user } = await renderRichApp();
+    expand("left", "menu________");
+    select("left", "aaaaaaaaaaaa");
+    const uri = screen.getByTestId("inspector-uri");
+    await user.clear(uri);
+    await user.type(uri, "not a uri");
+    expect(screen.getByTestId("inspector-uri-error")).toBeInTheDocument();
+
+    rightClick("left", "menu________");
+    const newFolder = screen.getByTestId("context-menu-new-folder");
+    await waitFor(() => expect(newFolder).toHaveFocus());
+    await user.click(newFolder);
+    await waitFor(() => expect(screen.queryByTestId("context-menu")).not.toBeInTheDocument());
+    expect(screen.getByTestId("inspector-title")).toHaveValue("New folder");
+    expect(screen.queryByTestId("inspector-uri")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("inspector-title-error")).not.toBeInTheDocument();
+    expect(screen.getByTestId("toolbar-save")).toBeEnabled();
+    expect(screen.getByTestId("pane-left").querySelector('[role="tree"]')).toHaveFocus();
   });
 });
