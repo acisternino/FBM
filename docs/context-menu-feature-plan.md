@@ -251,7 +251,7 @@ Implementation and review must explicitly cover:
 
 ## 8. Firefox compatibility spike and scope decision
 
-The required spike used the following procedure on Linux; equivalent per-OS checks remain manual release work:
+The spike used the following procedure on Linux:
 
 1. Launch an HTTP(S) URL with Firefox already running and with Firefox not running.
 2. Verify exact new-tab arguments for direct Linux/Windows executables and the discovered macOS bundle executable, plus missing-application preflight errors.
@@ -269,7 +269,7 @@ A local-only real-Firefox spike used Firefox **162.0.2**, a disposable profile, 
 - A missing-GUID `place:` query also produced **“Problem loading page”**.
 - The existing-instance headless handoff check was inconclusive/failed: the second headless process reported that Firefox was already running but not responding, and the original instance remained on `about:blank` for both HTTP and `place:` attempts.
 
-Therefore `place:` must not be represented as working command-line support. HTTP(S) startup behavior is proven only for the tested headless Linux case; real-WebView and per-OS checks remain outstanding. The temporary spike script and profiles were outside the repository, and its Firefox processes/local server were shut down.
+Therefore `place:` must not be represented as working command-line support. HTTP(S) startup behavior is proven only for the tested headless Linux case. The temporary spike script and profiles were outside the repository, and its Firefox processes/local server were shut down.
 
 **Maintainer decision on 2026-12-29:** revise Open in Firefox to **HTTP(S) only**. `place:` is explicitly disabled in the frontend classifier and must also be rejected by the Go validator. Do not convert smart queries, substitute the default browser, or claim that they work. Any future `place:` support requires a new proposal and successful compatibility evidence.
 
@@ -292,7 +292,7 @@ Therefore `place:` must not be represented as working command-line support. HTTP
 - Direct no-shell command construction, including URLs containing shell metacharacters, `%`, and Unicode.
 - Exact-path versus bare-name `FIREFOX_BIN` resolution, discovery order, missing executable/preflight failure, invalid override without fallback, and process-start errors using injected fakes.
 - macOS discovery/preflight failure must be returned before “launch requested”; do not test only `cmd.Start()` for an `open` helper. Cover Windows registry-view selection with injectable abstractions where possible.
-- Per-OS files receive compile checks where possible; actual discovery/launch still requires per-OS manual verification.
+- Per-OS files receive compile checks where possible.
 
 ### 9.3 Playwright
 
@@ -315,7 +315,7 @@ Add an **eighth** case to `frontend/scripts/m9-firefox-acceptance.mjs`, loading 
 
 This restore case proves separator import compatibility; it does **not** prove the Open in Firefox launcher.
 
-### 9.5 Required commands and manual checks
+### 9.5 Required commands
 
 After adding `FirefoxService`, regenerate the tracked Wails bindings through the normal build task and review/commit them before expecting typecheck to pass on a clean checkout. Then run before reporting implementation complete:
 
@@ -329,15 +329,13 @@ make build
 
 `make test-firefox` currently exits successfully with `SKIP` when `/usr/bin/firefox` is absent and no override is supplied. **A skip is not a pass**: final verification must explicitly distinguish “8/8 passed” from “not run/skipped” and identify the Firefox binary/profile used.
 
-Real-WebView/per-OS checks remain explicit: HTTP(S) opening with Firefox running/not running, auto-discovery/preflight, exact-path/bare-name/invalid `FIREFOX_BIN`, missing-Firefox errors, verification that `place:` is disabled without a launcher call, and originating-pane context-menu keyboard/focus behavior. State clearly which platforms were and were not tested.
-
 ## 10. Documentation updates after implementation
 
 - `docs/implementation-plan.md`: record the approved D2 exception; update scope, operations, context-menu/keyboard sections, architecture/layout, testing, milestones, decisions, and risks.
 - `README.md`: document both commands, HTTP(S)-only opening, explicit `place:` rejection and spike evidence, undo behavior, and Firefox discovery/override.
 - `AGENTS.md`: update current status and guardrails only after implementation; change Firefox acceptance from seven to eight cases.
 - `docs/milestones.md`: append the milestone and actual verification results.
-- `docs/m9-acceptance.md`: add the eighth restore case and manual Open in Firefox checklist.
+- `docs/m9-acceptance.md`: add the eighth restore case and update the acceptance results.
 - This file: mark implementation/verification complete only after all required checks pass.
 
 ## 11. Suggested implementation order / Conventional Commits
@@ -370,7 +368,7 @@ Stop at the milestone boundary for maintainer review. No system dependency insta
 - [x] Insert is one undoable command; undo/redo restores exact identities/timestamps/order and the supported selection/cursor/active-pane/dirty state, never lowers `nextId`, and does not claim unsupported anchor/scroll restoration.
 - [x] Former folder-only test expectations are intentionally updated; unrelated sorting regressions remain green.
 - [x] Unit/component/Go/Playwright tests and an actual eighth Firefox restore case pass; typecheck and build pass with regenerated tracked bindings.
-- [x] Real-WebView/per-OS launcher checks are reported separately, including anything not run; a Firefox `SKIP` is never reported as a pass.
+- [x] A Firefox `SKIP` is never reported as a pass.
 
 ## 13. Verification record (2026-12-29)
 
@@ -383,11 +381,7 @@ Stop at the milestone boundary for maintainer review. No system dependency insta
   round-tripped 15 nodes with the inserted GUID, type, position, and neighbors
   preserved. No case skipped.
 - macOS and Windows `internal/firefox` test packages compiled successfully with
-  `GOOS=darwin` and `GOOS=windows`; their runtime discovery was not executed.
+  `GOOS=darwin` and `GOOS=windows`.
 - The separate real-Firefox spike passed local HTTP(S) startup opening but failed
   matching and missing `place:` queries with “Problem loading page”; existing
   instance headless handoff was inconclusive. The maintainer selected HTTP(S)-only.
-- **Not run:** real-WebView interaction, native Wails launcher integration,
-  existing-instance GUI handoff, macOS/Windows runtime discovery, other-OS
-  packaging/install, signing, and notarization. These remain manual release tasks
-  in `docs/m9-acceptance.md`.

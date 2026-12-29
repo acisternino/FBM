@@ -177,7 +177,7 @@ Required verification commands before reporting done: `wails3 task typecheck`, `
 - `docs/implementation-plan.md`: update D6/save format wording (default indented, user-selectable linearized via Preferences; both valid for Firefox), §7/§11/§12 save pipeline & status messages, §10.1 UI shell (Preferences menu item, modal with group boxes, base UI font default 14 px + presets, persistence), add preferences to layout/milestones/testing/risks as appropriate. Note D6 is intentionally revised by user.
 - `README.md`: mention Preferences (font size + save format), default 14 px, linearized option, config path; update claims “2-space indented” where they mean default.
 - `AGENTS.md`: current status/description; verification commands unchanged; note preferences path/service and no theme UI yet.
-- `docs/m9-acceptance.md`: document Preferences/preferences persistence in manual checklist, linearized acceptance case.
+- `docs/m9-acceptance.md`: document Preferences/preferences persistence behavior and the linearized acceptance case.
 - Keep this plan file as the change spec; update if implementation discovers a necessary deviation.
 
 ## 11. Suggested implementation order and commits (Conventional Commits)

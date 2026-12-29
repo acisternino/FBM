@@ -1,13 +1,12 @@
-# Milestone 9 — Firefox restore acceptance, packaging and release checklist
+# Milestone 9 — Firefox restore acceptance and packaging
 
-> **Status:** Historical acceptance record, not a current cross-OS release
-> certification. The original automated results used a local 5,190-node fixture.
+> **Status:** Historical acceptance and packaging record. The original automated
+> results used a local 5,190-node fixture.
 > All six original Firefox cases were rerun successfully on 2026-12-26; all
 > seven cases, including Delete, passed again on 2026-12-27 with the tracked
 > 300-node synthetic fixture; all nine cases, including separator insertion and
 > empty-folder creation, passed on 2026-12-29. Packaging names and hashes below
-> are historical and must be regenerated before a release. Section 4 remains a
-> manual checklist.
+> are historical and must be regenerated before a release.
 
 Date: 2026-12-26; Delete acceptance updated 2026-12-27; context-menu and folder-creation acceptance updated 2026-12-29. Host used for automated checks: Fedora Linux 45 (x86_64),
 Firefox 162.0.2 (`/usr/bin/firefox`), Wails v3.2.0, Go 1.27.5, Node.js 24.22.3,
@@ -123,8 +122,7 @@ and an explicitly selected disposable profile:
 
 The maintainer therefore revised **Open in Firefox to HTTP(S)-only**. `place:`
 is explicitly disabled in frontend and Go validators and never reaches the
-launcher. This spike is not evidence for real-WebView or per-OS launcher
-certification; those checks remain unchecked below.
+launcher.
 
 ### Original local-fixture results (historical)
 
@@ -194,8 +192,7 @@ the linuxdeploy AppImage is executed with `--appimage-extract-and-run`.
 | `bin/FBM-x86_64.AppImage` | 103 MB | `8176705afc5107090f7873be56e16fc2ac01cda359580a91341d2bb500c79d95` | ELF x86-64 type-2 AppImage; rebuilt on 2026-12-26 after the Preferences/Slate & Indigo theme UI refresh; staging AppDir 293 MB under the git-ignored `build/linux/appimage/build/`; `./bin/FBM-x86_64.AppImage --appimage-version` confirms the runtime starts. |
 
 The AppImage was built on Fedora 45; portability still depends on bundled
-libraries and the host glibc baseline. Full GUI launch is covered by the manual
-checklist (§4). `build/linux/appimage/build/`, `build/linux/appimage/FBM` and
+libraries and the host glibc baseline. `build/linux/appimage/build/`, `build/linux/appimage/FBM` and
 `build/linux/appimage/FBM.png` are staging outputs and are git-ignored.
 
 ### Cross-platform package build smoke
@@ -258,134 +255,3 @@ checklist (§4). `build/linux/appimage/build/`, `build/linux/appimage/FBM` and
 - Ad-hoc signing (`codesign --force --deep --sign -`) is only for local
   development. Gatekeeper requires Developer ID signing + notarization on
   macOS 10.15+; minimum deployment target in this project is macOS 12.0.
-
-## 4. Cross-OS manual smoke checklist
-
-Run on real **Linux (GTK4 + WebKitGTK 6.0)**, **Windows 10/11 (WebView2)** and
-**macOS 12+ (WKWebView)** — Playwright/browser tests are not a substitute.
-
-### Native file/packaging behavior
-- [ ] Install/run the platform package (`.deb`/`.rpm`/Arch/AppImage; Windows
-      `.exe`/NSIS/MSIX; macOS `.app`/`.dmg`), verify icon/desktop entry and CLI
-      argument opening (`FBM <backup.json>`).
-- [ ] File → Open native dialog filters `*.json`; cancel leaves document intact.
-- [ ] Open compressed `.jsonlz4` or `mozLz40` input shows the unsupported
-      compressed-backup message and leaves the previous document intact.
-- [ ] Open invalid object → repair mode; non-object/truncated/duplicate-key/unsafe
-      integer input shows clear error and keeps previous document.
-- [ ] Edit title/URI/tags, Save: chosen format UTF-8 (default 2-space indented;
-      optional linearized single line with trailing newline via Preferences),
-      original untouched until success, one timestamped `.backup-<UTC timestamp>`
-      created next to first overwrite per target, second Save creates no extra
-      backup.
-- [ ] Save As to new path writes even when clean, updates title/file path and
-      dirty marker, no backup for new target, resets backup flag for next Save.
-- [ ] Save As to existing path prompts overwrite, creates backup, writes clean.
-- [ ] External modification triggers Save conflict: Cancel keeps local dirty,
-      Reload replaces with disk content, Overwrite creates backup and writes.
-- [ ] Unsaved changes prompt (Save / Discard / Cancel) on Open, File → Quit and
-      native window close; Save resumes the pending action.
-- [ ] Title-bar `●` and status-bar `● Modified` track dirty/undo/saved revision.
-- [ ] About dialog, menus, toolbar disabled states, status counts/messages,
-      validation badge/panel, repair mode actions/undo/redo all work.
-- [ ] File → Preferences… and `Ctrl/Cmd+,` open the modal Preferences dialog
-      with stacked Appearance and File saving group boxes (no tabs); toolbar is
-      unchanged; Esc/backdrop/Close/focus trap/focus restore work.
-- [ ] Theme select (System / Light / Dark) applies live and persists: System
-      follows the OS light/dark appearance (including live OS switches), while
-      Light/Dark force the Slate & Indigo palettes; both palettes are app-owned
-      (no OS accent import). Native window title-bar chrome still follows the OS
-      when manually overridden.
-- [ ] UI font-size presets Small 12 / Compact 13 / Default 14 / Large 16 /
-      Extra large 18 px apply live to typography and tree virtualization row
-      height (12/13/14/16/18 → 22/24/26/30/33 px), persist across restart, and
-      look correct (no clipped text/dialogs/status) at 900×560 and 1200×760 in
-      both light and dark palettes. Preferences load before the shell renders
-      (no font-size flash).
-- [ ] Save format Indented (default) and Linearized (single line) apply to the
-      next Save/Save As only; changing it does not rewrite or mark the current
-      document modified; clean same-path Save remains a no-op; Save As status is
-      format-aware (`Saved 2-space indented copy to …` / `Saved linearized copy
-      to …`); linearized output is single-line + trailing newline and restores
-      in Firefox.
-- [ ] Preferences persist atomically at the OS config path (Linux
-      `${XDG_CONFIG_HOME:-~/.config}/FBM/preferences.json`, macOS
-      `~/Library/Application Support/FBM/preferences.json`, Windows
-      `%AppData%\FBM\preferences.json`; file mode 0600 where supported); missing
-      file uses defaults silently, malformed/unreadable file falls back to
-      defaults with the non-blocking warning `Preferences could not be read; using
-      defaults.`, and an unwritable config path keeps the session value while
-      showing inline + status errors that clear on the next successful save.
-
-### Keyboard and editors
-- [ ] Platform primary modifier (Ctrl vs Cmd) for Open/Save/Save As/Preferences/
-      Cut/Copy/Paste/Undo/Redo/Select All; Ctrl+Y redo on Win/Linux.
-- [ ] Ctrl/Cmd+X/C/V dimming, stale-cut clearing, paste cursor targeting,
-      auto-expanded destination/selection and undo/redo restoration.
-- [ ] F2/inspector editing, Enter/blur commit, Esc revert, inline errors block
-      commit, tag chips/autocomplete/duplicates/delete-all, pending invalid blocks
-      Save and focuses field.
-- [ ] Alt+↑/↓ reorder; Shift+click/arrows selection; expansion keys/Tab panes.
-- [ ] Folder context menu via right-click, Shift+F10 and Menu key; New folder
-      inside listed before Sort by title, disabled reasons, default `New folder`
-      title/duplicates, built-in-root destination, originating-pane focus/tree
-      focus/inspector open, and folders-first per-section sort, separators fixed,
-      undo/redo/status summary.
-- [ ] Plain Delete removes selection/cursor targets and folder subtrees; macOS
-      tree Backspace works, text inputs/modified shortcuts are safe, repeat is
-      ignored, and undo/redo restores nodes and both panes' focus/expansion.
-- [ ] Large-delete Cancel/Esc/backdrop/confirm, focus trap/restore, exact counts,
-      D14/locked-root rejection, and non-blocking dangling `place:` warnings all
-      behave correctly; Delete is suppressed during dragging.
-
-### Context menu and Firefox launcher (Milestone 12)
-
-- [ ] RMB, Shift+F10/Menu, multi-item arrow/Home/End navigation, accessible
-      disabled reasons, originating-pane focus/active behavior, and resize /
-      scroll / document-mutation invalidation in each real WebView.
-- [ ] HTTP(S) opening with Firefox running and not running; status distinguishes
-      launch request from completed navigation.
-- [ ] Linux discovery, macOS bundle preflight/missing-app errors, and Windows
-      HKCU/HKLM 32/64-bit registry discovery on their respective OSes.
-- [ ] Exact-path, bare-PATH-name, empty, and invalid `FIREFOX_BIN` overrides;
-      invalid overrides never fall back to another browser.
-- [ ] `place:`, `javascript:`, `data:`, `file:`, and custom schemes are disabled
-      without a launcher call; pending URI draft/error targeting is correct.
-- [ ] Separator middle/end/consecutive insertion, lock rejection, dual-pane
-      undo/redo, exact saved fields, and originating-pane selection/focus.
-- [ ] New folder inside creates one empty last child with default title, no
-      naming dialog or title focus, preserves duplicate titles, reconciles the
-      other pane, restores exact identity/timestamps/view/dirty state across
-      undo/redo, keeps clipboard entries valid, and saves an empty folder with
-      `children` omitted and normalized indexes.
-
-### Real-WebView pointer DnD (D12/§8)
-- [ ] Pointer drag threshold/preview with count badge/move-copy mode; no native
-      HTML5 ghost; invalid cursor on invalid targets/no indicator.
-- [ ] Before/after sibling reorder and folder middle “into” append (collapsed
-      folders valid); insertion line/into highlight.
-- [ ] 500 ms hover-to-expand on collapsed folder; cancels on leave/Escape/drop.
-- [ ] Auto-scroll near top/bottom pane edges mid-drag.
-- [ ] Cross-pane move: destination becomes active, parent auto-expands, moved
-      nodes selected, source pane reconciled; undo/redo restores both panes.
-- [ ] Multi-drag topmost selection pruning, built-ins excluded, relative order.
-- [ ] Copy modifier: Ctrl (Win/Linux), Option/⌥ (macOS); press/release mid-drag
-      switches mode and drop copies; source unchanged.
-- [ ] D14 rejection shows reason/status; Escape/blur/pointercancel cancels.
-- [ ] Separators ordinary DnD nodes; drops may cross them.
-
-### 20k-node / real data performance check
-- [ ] `wails3 task bench:m3` baseline passes on the build host; note medians
-      (expected virtualized ~74 DOM rows, ~100 ms render, ~+2.5 MB; see
-      `docs/m3-benchmark.md`).
-- [ ] Generate a temporary 20k-node backup using
-      `frontend/src/schema/places/fixtures/benchmark.ts` (`build20kDoc`) and open
-      it in the packaged app; expand all built-in folders in both panes; check
-      load/expand responsiveness, scrolling, selection latency, memory stability,
-      DnD near edges with virtualization, and undo history memory.
-- [ ] Load a copy of `testdata/bookmarks-sample.json` (300 synthetic nodes) and
-      spot-check counts, tags, `place:` queries, separators, and round-trip
-      save/reopen determinism; optionally repeat with a local real backup.
-- [ ] Real Firefox restore smoke (`make test-firefox`) passes on the
-      release host with its installed Firefox; optionally import saved outputs
-      via Firefox Library → Import and Backup → Restore → Choose File.

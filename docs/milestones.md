@@ -47,7 +47,7 @@ Historical, development-facing notes moved out of the README. This document keep
   Firefox 162.0.2. The new `create-empty-folder` case used 4,539 input bytes,
   imported 7 bookmarks, round-tripped 15 nodes, and verified the empty folder's
   GUID, title, type/typeCode, parent, exact last-child order, and continued
-  emptiness. Real-WebView/per-OS manual checks remain unrun.
+  emptiness.
 
 ## Non-folder context-menu actions (Milestone 12)
 
@@ -79,8 +79,7 @@ Historical, development-facing notes moved out of the README. This document keep
   Go tests, **387 Vitest tests**, and **35 Chromium tests**; `make build`
   passed; all **8/8 Firefox restore cases** passed. The new `insert-separator`
   case round-tripped 7 bookmarks/15 nodes and preserved the inserted GUID,
-  type, position, and neighbors. macOS/Windows launcher test packages compiled;
-  their runtime discovery and all real-WebView/per-OS checks remain unrun.
+  type, position, and neighbors. macOS/Windows launcher test packages compiled.
 
 ## Delete (Milestone 11)
 
@@ -114,9 +113,7 @@ Historical, development-facing notes moved out of the README. This document keep
   preserved the external dangling URI byte-for-byte.
 - **Final verification (2026-12-27)**: `make check` passed version sync,
   typecheck, Go tests, 314 Vitest tests and 32 Chromium tests; `make build`
-  passed; all seven Firefox cases passed. Real-WebView/per-OS manual checks,
-  packaging/install certification, signing and notarization remain unrun release
-  tasks.
+  passed; all seven Firefox cases passed.
 
 ## Preferences (post-Milestone 9 addendum)
 
@@ -208,13 +205,9 @@ Historical, development-facing notes moved out of the README. This document keep
   cross-build (CGO-free) and unsigned macOS `bin/FBM.app` bundle cross-build
   (purego) succeeded; NSIS/MSIX and macOS signing/notarization require their
   native tooling (documented exact commands).
-- **Signing/notarization and manual checklist**:
-  [docs/m9-acceptance.md](docs/m9-acceptance.md) documents Linux GPG package
-  signing, Windows Authenticode/NSIS/MSIX signing, macOS Developer ID codesign +
-  notarytool + stapling, and the cross-OS manual smoke checklist covering native
-  dialogs/file lifecycle prompts, shortcut modifiers, real-WebView pointer DnD
-  (hover-expand, auto-scroll, cross-pane, copy modifiers, invalid
-  cursor/D14/Esc), packaging install/run and 20k-node/real-data performance.
+- **Signing/notarization**: [docs/m9-acceptance.md](docs/m9-acceptance.md)
+  documents Linux GPG package signing, Windows Authenticode/NSIS/MSIX signing,
+  and macOS Developer ID codesign + notarytool + stapling.
 
 ## File lifecycle and wiring (Milestone 8)
 

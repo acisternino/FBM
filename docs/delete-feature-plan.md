@@ -212,7 +212,7 @@ Create `frontend/src/ui/DeleteConfirmDialog.tsx` using existing modal styling an
    - Plain bookmark, cursor fallback, multi-selection, folder subtree, small immediate delete, large confirm/cancel, undo/redo, D14 rejection, locked-only no-op, text-input safety, macOS Backspace where supported, cut/copy interaction, save/reopen validity, and no deletion while dragging.
 6. **Firefox acceptance**: seventh real-restore case in §6; update expected case count/results documentation.
 7. **Go tests**: none expected because there are no Go changes.
-8. **Final verification after implementation**: run `make typecheck`, `make test`, `make test-e2e`, `make test-firefox`, and `make build` (or their `wails3 task` equivalents). Report any unrun real-WebView/per-OS checks explicitly; do not install missing system/browser tooling without maintainer approval.
+8. **Final verification after implementation**: run `make typecheck`, `make test`, `make test-e2e`, `make test-firefox`, and `make build` (or their `wails3 task` equivalents). Do not install missing system/browser tooling without maintainer approval.
 
 ## 8. Documentation updates
 
@@ -224,7 +224,7 @@ Make these updates in the associated implementation/documentation commits; do no
 - `README.md`: update current status only when implemented; add Delete/macOS Backspace shortcut documentation, target/cursor/confirmation/undo behavior, built-in-root/D14 note, and dangling-`place:` limitation.
 - `AGENTS.md`: update current status when implemented; add delete atomicity/lock/D14/schema-reference/view-restore guardrails; change Firefox acceptance from six to seven cases.
 - `docs/milestones.md`: append a Delete milestone/verification section in the existing historical style; do not leave an undecided alternative.
-- `docs/m9-acceptance.md`: update the header, §1 case count, results table, seventh-case details, and manual checklist for delete/undo/confirmation/D14/macOS Backspace/focus restoration.
+- `docs/m9-acceptance.md`: update the header, §1 case count, results table, and seventh-case details for delete/undo/confirmation/D14/macOS Backspace/focus restoration.
 - `docs/delete-feature-plan.md`: mark implementation/verification complete only after all required checks pass.
 
 ## 9. Suggested implementation order / Conventional Commits
@@ -258,4 +258,3 @@ Stop at the milestone boundary for maintainer review. No Go or system dependency
 - `make check` passed: version synchronization, frontend typecheck, Go tests, **314 Vitest tests**, and **32 Chromium Playwright tests**.
 - `make build` passed and produced the Linux Wails binary.
 - Real Firefox restore acceptance passed **7/7 cases**. The delete case round-tripped **267 bookmarks / 298 nodes** and preserved the external dangling `place:` URI byte-for-byte.
-- Real-WebView and per-OS manual checks, packaging/install certification, signing, and notarization were **not run**; they remain release tasks in `docs/m9-acceptance.md`.

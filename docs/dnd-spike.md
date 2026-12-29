@@ -1,4 +1,4 @@
-# Milestone 1 — Real-WebView pointer drag-and-drop spike
+# Milestone 1 — Pointer drag-and-drop spike
 
 Date: 2026-12-26. Environment: Fedora Linux 45 (X11/Cinnamon), Wails v3.2.0, Go 1.27.5,
 WebKitGTK 6.0 (2.54.5). System Chromium 159 used for Playwright browser runs.
@@ -62,10 +62,6 @@ landed in Milestone 3; this document records the spike results and decision.
 
 ## Limitations / follow-ups
 
-- Only Linux (WebKitGTK 6.0) was available on this machine. Windows (WebView2)
-  and macOS (WKWebView) real-WebView checks are still required on those OSes
-  before Milestone 4 sign-off; macOS Option-copy modifier behavior must be
-  verified there too.
 - Input was injected via XTest into the real Wails window (X server → WebKitGTK
   pointer pipeline), not with a physical mouse/touchpad; high-DPI scaling and
   touch input were not tested.

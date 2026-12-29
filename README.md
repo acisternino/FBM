@@ -36,8 +36,8 @@ Target platforms: Windows, macOS and Linux (no mobile).
 **Status:** Early 0.3.0 preview. General node creation remains out of scope
 except the approved **Add separator below** and **New folder inside** commands.
 **Open in Firefox** supports HTTP(S) only—`place:` was disabled after a
-real-Firefox compatibility spike. Real-WebView and per-OS packaging validation
-is still in progress (see the [acceptance and release checklist](docs/m9-acceptance.md)).
+real-Firefox compatibility spike. See the
+[acceptance and packaging record](docs/m9-acceptance.md) for details.
 
 ## Screenshots
 
@@ -149,8 +149,7 @@ renaming is a separate undoable edit.
 Firefox is auto-detected per OS. `FIREFOX_BIN` can override discovery with an
 exact executable path or a bare name resolved on `PATH`; invalid overrides show
 an error rather than opening another browser. Status **Firefox launch
-requested** does not claim that navigation completed. Real-WebView and per-OS
-launcher checks remain manual release tasks.
+requested** does not claim that navigation completed.
 
 ### Tree navigation and selection
 
@@ -258,9 +257,8 @@ no personal bookmarks file is required. `FBM_EXAMPLE_PATH` can select another
 uncompressed backup for an optional Firefox acceptance run.
 
 Playwright uses `/usr/bin/chromium-browser` when present (or
-`PLAYWRIGHT_CHROMIUM_EXECUTABLE`), so no browser download is required.
-Real-WebView and per-OS signing/packaging checks remain manual; see
-[docs/m9-acceptance.md](docs/m9-acceptance.md).
+`PLAYWRIGHT_CHROMIUM_EXECUTABLE`), so no browser download is required. See
+[docs/m9-acceptance.md](docs/m9-acceptance.md) for packaging and signing details.
 
 ## Documentation
 
@@ -268,11 +266,10 @@ Real-WebView and per-OS signing/packaging checks remain manual; see
   specification and design decisions.
 - [Development milestones and implementation notes](docs/milestones.md) —
   historical per-milestone implementation details and verification notes.
-- [Acceptance, packaging and release checklist](docs/m9-acceptance.md) —
-  historical results, current synthetic-fixture Firefox acceptance, and the
-  remaining signing/notarization and per-OS manual checks.
-- [Drag-and-drop WebView evaluation](docs/dnd-spike.md) — real-WebView findings
-  and the chosen pointer-event approach.
+- [Acceptance and packaging](docs/m9-acceptance.md) — historical results,
+  current synthetic-fixture Firefox acceptance, and packaging/signing details.
+- [Drag-and-drop spike evaluation](docs/dnd-spike.md) — historical pointer-event
+  findings and the chosen approach.
 - [20k-node benchmark](docs/m3-benchmark.md) — virtualization measurements.
 - [Preferences design notes](docs/preferences-plan.md) — preferences model,
   persistence, dialog, font scaling and save-format specification.

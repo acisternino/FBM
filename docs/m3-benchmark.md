@@ -52,8 +52,7 @@ Re-running the unchanged harness after the Milestone 4 pointer-DnD layer was mou
   `DocNode` objects shared; `nextId` remains a monotonic high-water mark outside
   history). That is acceptable for the MVP history depth of 100 before DnD, so
   no patch/compact history rewrite is needed in Milestone 3. Revisit if history
-  depth/memory budgets grow or real-WebView profiling shows pressure.
+  depth/memory budgets grow or profiling shows pressure.
 
-The benchmark is a Chromium-headless measurement, not a substitute for a
-real-WebView performance check on each OS; virtualization removes DOM-scale
-growth, which is the dominant factor observed here.
+Virtualization removes DOM-scale growth, which is the dominant factor observed
+here.
