@@ -5,6 +5,8 @@ interface Window {
     openedPaths: string[];
     saved: Array<{ path: string; content: string }>;
     backups?: Array<{ path: string; sourcePath: string; content: string }>;
+    firefoxOpened: string[];
+    failNextFirefoxOpen?: () => void;
     writeExternalContent?: (path: string, content: string) => void;
     readFile?: (path: string) => string | undefined;
     setNextSavePath?: (path: string | null) => void;

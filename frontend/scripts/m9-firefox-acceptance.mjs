@@ -5,7 +5,7 @@
  * Generates representative saved outputs from the actual FBM schema/model/save
  * pipeline (edit, move, copy with rewritten place: ref, folder sort with
  * separators, repaired document, linearized single-line save, delete with a
- * surviving dangling place: ref), restores each
+ * surviving dangling place: ref, and separator insertion), restores each
  * into a fresh disposable headless Firefox profile via Marionette chrome APIs,
  * exports the restored tree back out of Firefox, and verifies the imported
  * semantics.
@@ -257,6 +257,7 @@ async function main() {
   const adapter = await server.ssrLoadModule("/src/schema/places/adapter.ts");
   const operations = await server.ssrLoadModule("/src/model/operations.ts");
   const sort = await server.ssrLoadModule("/src/model/sort.ts");
+  const builders = await server.ssrLoadModule("/src/schema/places/fixtures/builders.ts");
   const sampleText = fs.readFileSync(SAMPLE_PATH, "utf8");
 
   const makeEnv = (doc) =>
@@ -676,6 +677,62 @@ async function main() {
         assert(
           surviving.node.uri === danglingUri,
           `dangling place URI changed: ${surviving.node.uri}`,
+        );
+      },
+    });
+  }
+
+  // 8. Insert a separator below a bookmark through the real operation. The
+  //    new separator has non-separator neighbors, so this case does not depend
+  //    on Firefox normalization of consecutive or trailing separators.
+  {
+    const loaded = adapter.loadPlacesBackup(
+      JSON.stringify(builders.createRichPlacesDoc()),
+    );
+    assert(loaded.status === "ok", `rich separator fixture should load, got ${loaded.status}`);
+    const doc = loaded.document;
+    const inserted = operations.insertSeparatorBelow(doc, "bbbbbbbbbbbb", makeEnv(doc));
+    assert(
+      inserted.ok && inserted.changed && inserted.insertedIds?.length === 1,
+      `separator insertion failed: ${inserted.error}`,
+    );
+    const newId = inserted.insertedIds[0];
+    const expectedOrder = [
+      "aaaaaaaaaaaa",
+      "ssssssssssss",
+      "bbbbbbbbbbbb",
+      newId,
+      "ffffffffffff",
+      "dddddddddddd",
+    ];
+    assert(
+      JSON.stringify(inserted.state.nodes["menu________"].children) === JSON.stringify(expectedOrder),
+      "separator insertion produced an unexpected in-memory order",
+    );
+    const prepared = adapter.prepareSave(inserted.state);
+    assert(prepared.ok, "separator insertion candidate invalid");
+    const outputPath = path.join(workDir, "08-insert-separator.json");
+    fs.writeFileSync(outputPath, prepared.text);
+    cases.push({
+      name: "insert-separator",
+      inputPath: outputPath,
+      expectedNodeCount: Object.keys(inserted.state.nodes).length,
+      verify(exportedRoot) {
+        const menu = findBookmark(exportedRoot, "menu________");
+        assert(menu, "menu missing after separator restore");
+        const actualOrder = (menu.node.children || []).map((child) => child.guid);
+        assert(
+          JSON.stringify(actualOrder) === JSON.stringify(expectedOrder),
+          `separator order mismatch: got ${JSON.stringify(actualOrder)} expected ${JSON.stringify(expectedOrder)}`,
+        );
+        const created = findBookmark(exportedRoot, newId);
+        assert(created, `inserted separator ${newId} missing or GUID not preserved`);
+        assert(created.parent.guid === "menu________", "inserted separator has wrong parent");
+        assert(created.node.title === "", `inserted separator title = ${created.node.title}`);
+        assert(created.node.typeCode === 3, `inserted separator typeCode = ${created.node.typeCode}`);
+        assert(
+          created.node.type === "text/x-moz-place-separator",
+          `inserted separator type = ${created.node.type}`,
         );
       },
     });
