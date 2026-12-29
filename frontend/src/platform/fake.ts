@@ -26,6 +26,7 @@ export interface FakeProviderDebugInfo {
   openedPaths: string[];
   saved: FakeSavedEntry[];
   backups: FakeBackupEntry[];
+  firefoxOpened: string[];
   /** Browser-test hooks to simulate external changes/overwrite targets. */
   writeExternalContent(path: string, content: string): void;
   readFile(path: string): string | undefined;
@@ -34,6 +35,8 @@ export interface FakeProviderDebugInfo {
   seedPreferences(raw: string | null): void;
   readPreferences(): string | null;
   failNextPreferencesSave(): void;
+  /** Firefox launcher hook: fail the next open without recording it. */
+  failNextFirefoxOpen(): void;
 }
 
 export interface FakeFileProvider extends FileProvider {
@@ -96,6 +99,7 @@ export function createFakeFileProvider(options?: { sampleContent?: string }): Fa
       : undefined;
   let preferencesRaw: string | null = injectedPreferences ?? null;
   let failNextPreferencesSave = false;
+  let failNextFirefoxOpen = false;
 
   const files = new Map<string, FakeDiskEntry>();
   files.set(FAKE_SAMPLE_PATH, {
@@ -116,6 +120,7 @@ export function createFakeFileProvider(options?: { sampleContent?: string }): Fa
     openedPaths: [],
     saved: [],
     backups: [],
+    firefoxOpened: [],
     writeExternalContent(path, content) {
       files.set(path, { content, mtime: nextMtime() });
     },
@@ -133,6 +138,9 @@ export function createFakeFileProvider(options?: { sampleContent?: string }): Fa
     },
     failNextPreferencesSave() {
       failNextPreferencesSave = true;
+    },
+    failNextFirefoxOpen() {
+      failNextFirefoxOpen = true;
     },
   };
 
@@ -245,6 +253,13 @@ export function createFakeFileProvider(options?: { sampleContent?: string }): Fa
         throw new Error("simulated preferences save failure");
       }
       preferencesRaw = raw;
+    },
+    async openInFirefox(uri) {
+      if (failNextFirefoxOpen) {
+        failNextFirefoxOpen = false;
+        throw new Error("simulated Firefox launch failure");
+      }
+      debug.firefoxOpened.push(uri);
     },
   };
 

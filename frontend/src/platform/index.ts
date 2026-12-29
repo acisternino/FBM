@@ -48,6 +48,7 @@ function createLazyWailsFileProvider(): FileProvider {
       lazyWailsProvider().then((p) => p.saveCopyToPath(path, content)),
     loadPreferences: () => lazyWailsProvider().then((p) => p.loadPreferences()),
     savePreferences: (raw) => lazyWailsProvider().then((p) => p.savePreferences(raw)),
+    openInFirefox: (uri) => lazyWailsProvider().then((p) => p.openInFirefox(uri)),
   };
 }
 

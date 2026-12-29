@@ -41,4 +41,19 @@ describe("FakeFileProvider fingerprints", () => {
     await provider.savePreferences("recovered");
     expect(await provider.loadPreferences()).toBe("recovered");
   });
+
+  it("records Firefox URIs and supports a one-shot launcher failure", async () => {
+    const provider = createFakeFileProvider();
+    const uri = "https://example.com/?a=1&b=2";
+    await provider.openInFirefox(uri);
+    expect(provider.debug.firefoxOpened).toEqual([uri]);
+
+    provider.debug.failNextFirefoxOpen();
+    await expect(provider.openInFirefox("https://example.org/")).rejects.toThrow(
+      "simulated Firefox launch failure",
+    );
+    expect(provider.debug.firefoxOpened).toEqual([uri]);
+    await provider.openInFirefox("https://example.org/");
+    expect(provider.debug.firefoxOpened).toEqual([uri, "https://example.org/"]);
+  });
 });

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"FBM/internal/docsvc"
+	"FBM/internal/firefox"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -18,6 +19,7 @@ var assets embed.FS
 func main() {
 	svc := docsvc.NewDocumentService(startupPath(os.Args[1:]))
 	preferencesSvc := docsvc.NewPreferencesService()
+	firefoxSvc := firefox.NewFirefoxService()
 
 	app := application.New(application.Options{
 		Name:        "FBM",
@@ -25,6 +27,7 @@ func main() {
 		Services: []application.Service{
 			application.NewService(svc),
 			application.NewService(preferencesSvc),
+			application.NewService(firefoxSvc),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),

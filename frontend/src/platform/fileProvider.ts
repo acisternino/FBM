@@ -31,4 +31,6 @@ export interface FileProvider {
   // Application preferences file transport (raw UTF-8 JSON).
   loadPreferences(): Promise<string>;
   savePreferences(raw: string): Promise<void>;
+  // Native Firefox HTTP(S) launcher; document semantics stay in the frontend.
+  openInFirefox(uri: string): Promise<void>;
 }

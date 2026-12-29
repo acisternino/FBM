@@ -1,4 +1,5 @@
 import { DocumentService, PreferencesService } from "../../bindings/FBM/internal/docsvc";
+import { FirefoxService } from "../../bindings/FBM/internal/firefox";
 import type { FileProvider } from "./fileProvider";
 
 export function createWailsFileProvider(): FileProvider {
@@ -12,5 +13,6 @@ export function createWailsFileProvider(): FileProvider {
     saveCopyToPath: (path, content) => DocumentService.SaveCopyToPath(path, content),
     loadPreferences: () => PreferencesService.LoadPreferences(),
     savePreferences: (raw) => PreferencesService.SavePreferences(raw),
+    openInFirefox: (uri) => FirefoxService.Open(uri),
   };
 }
