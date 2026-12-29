@@ -169,8 +169,9 @@ The Sort active-pane rule is an **intentional consistency change** from the curr
 Close and invalidate the menu on:
 
 - Every document replacement: open/load, save-conflict reload, repair transition, or repair completion.
-- Any document/history mutation, including undo/redo, or any change that can alter the target’s kind, parent, visibility, or command availability.
+- Any document/history mutation, including undo/redo, or any change that can alter the target’s kind, parent, or visibility.
 - External selection/cursor/active-pane changes, pane scrolling/collapse, target-row virtualization/loss, and window resize.
+- Pending editor draft/error changes do **not** close the menu solely for that reason; descriptors recompute disabled states in place, which also handles an invalid blur that publishes its error just after opening.
 
 Do not leave a fixed-position menu attached to a stale row. Revalidate target and availability again at invocation as defense in depth. Launcher async results use the dedicated generation counter in §3.2, independently of menu closure.
 

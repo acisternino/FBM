@@ -116,10 +116,6 @@ export const TreeRow = memo(function TreeRow({
 
   const handleContextMenu = (event: ReactMouseEvent<HTMLDivElement>) => {
     event.preventDefault();
-    if (node.kind !== "folder") {
-      if (store.getState().contextMenu) store.getState().closeContextMenu();
-      return;
-    }
     const tree = event.currentTarget.closest<HTMLElement>('[role="tree"]');
     tree?.focus({ preventScroll: true });
     store

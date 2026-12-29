@@ -88,11 +88,14 @@ describe("clipboard and history command availability", () => {
     expect(isAppDirty(store.getState())).toBe(true);
   });
 
-  it("enables the context-menu command only on focused folder rows", async () => {
+  it("enables the context-menu command on focused folder and non-folder rows", async () => {
     const store = await openMinimalStore();
     expect(isCommandEnabled("contextMenu.open", store.getState())).toBe(false);
     store.getState().selectRow("left", "sep_________");
-    expect(isCommandEnabled("contextMenu.open", store.getState())).toBe(false);
+    expect(isCommandEnabled("contextMenu.open", store.getState())).toBe(true);
+    expect(dispatchCommand("contextMenu.open", store)).toBe(true);
+    expect(store.getState().contextMenu?.targetId).toBe("sep_________");
+    store.getState().closeContextMenu();
     store.getState().selectRow("left", "menu________");
     expect(isCommandEnabled("contextMenu.open", store.getState())).toBe(true);
     expect(dispatchCommand("contextMenu.open", store)).toBe(true);

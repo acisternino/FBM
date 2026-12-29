@@ -103,7 +103,7 @@ test("folder context menu sorts separator-delimited sections with undo/redo and 
     "data-cursor",
     "true",
   );
-  await expect(page.getByTestId("pane-right")).toHaveAttribute("data-active", "true");
+  await expect(page.getByTestId("pane-left")).toHaveAttribute("data-active", "true");
 
   await page.keyboard.press("Control+z");
   await expect(page.getByTestId("status-message")).toHaveText("Undo: Sort");
@@ -148,7 +148,8 @@ test("folder context menu sorts separator-delimited sections with undo/redo and 
   await page.mouse.click(200, 700);
   await expect(page.getByTestId("context-menu")).toHaveCount(0);
 
-  // Leaf rows suppress the native menu and open no in-app context menu.
+  // Leaf rows suppress the native menu and open both non-folder commands.
   await page.getByTestId(`tree-row-right-${AAAA}`).click({ button: "right" });
-  await expect(page.getByTestId("context-menu")).toHaveCount(0);
+  await expect(page.getByTestId("context-menu-open")).toBeVisible();
+  await expect(page.getByTestId("context-menu-add-separator")).toBeVisible();
 });

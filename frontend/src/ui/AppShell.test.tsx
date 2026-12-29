@@ -522,10 +522,11 @@ describe("Milestone 3 application shell", () => {
     fireEvent.pointerDown(screen.getByTestId("workspace"));
     expect(screen.queryByTestId("context-menu")).not.toBeInTheDocument();
 
-    // Right-click on a leaf suppresses the native menu and opens no in-app menu.
+    // Right-click on a leaf suppresses the native menu and opens both non-folder commands.
     const leafRow = screen.getByTestId("tree-row-left-aaaaaaaaaaaa");
     expect(fireEvent.contextMenu(leafRow, { clientX: 50, clientY: 60 })).toBe(false);
-    expect(screen.queryByTestId("context-menu")).not.toBeInTheDocument();
+    expect(screen.getByTestId("context-menu-open")).toBeEnabled();
+    expect(screen.getByTestId("context-menu-add-separator")).toBeEnabled();
   });
 
   it("edits title/uri/tags with chip editor, inline validation, warnings, revert and undo", async () => {

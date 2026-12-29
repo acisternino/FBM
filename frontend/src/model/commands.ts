@@ -106,7 +106,7 @@ export function isCommandEnabled(id: CommandId, state: AppStoreState): boolean {
       const targets = getCommandTargets(doc, state.view.panes[state.view.activePane]);
       return (
         targets.contextTargetId !== null &&
-        doc.nodes[targets.contextTargetId]?.kind === "folder"
+        Boolean(doc.nodes[targets.contextTargetId])
       );
     }
     case "input.commit":

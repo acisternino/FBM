@@ -19,6 +19,7 @@ import {
   applyRepair,
   createOperationEnv,
   describeRawOccurrenceForInspector,
+  getDisplayName,
   getRawOccurrenceFieldValue,
   loadPlacesBackup,
   nextIdFromRaw,
@@ -43,6 +44,7 @@ import {
   applyDrop,
   deleteNodes,
   editNode as editNodeOperation,
+  insertSeparatorBelow,
   moveNodes,
   type NodeEditPatch,
 } from "./operations";
@@ -59,6 +61,7 @@ import {
   type DeletePlan,
 } from "./delete";
 import { deleteStatusMessage } from "./deletePresentation";
+import { getOpenInFirefoxError } from "./openInFirefox";
 import { isExtraRootSubtree } from "./guards";
 import { isMacPlatform } from "../keys/platform";
 import {
@@ -287,7 +290,9 @@ export interface AppStoreState {
   ): boolean;
   openContextMenuForCursor(): boolean;
   closeContextMenu(): void;
-  sortFolder(folderId: NodeId): boolean;
+  openInFirefox(paneId: PaneId, targetId: NodeId): Promise<boolean>;
+  addSeparatorBelow(paneId: PaneId, targetId: NodeId): boolean;
+  sortFolder(folderId: NodeId, paneId?: PaneId): boolean;
   dropNodes(
     mode: DropMode,
     payloadIds: readonly NodeId[],
@@ -446,12 +451,30 @@ export function createAppStore(provider: FileProvider) {
   applyPreferencesToDocument(DEFAULT_PREFERENCES);
   let statusCounter = 0;
   let openRequestSeq = 0;
+  let actionGeneration = 0;
+  const invalidateActionGeneration = () => {
+    actionGeneration += 1;
+  };
   const nextStatus = (text: string, kind: StatusMessage["kind"] = "info"): StatusMessage => {
     statusCounter += 1;
+    invalidateActionGeneration();
     return { id: statusCounter, text, kind };
   };
+  const contextTargetIsVisible = (
+    state: AppStoreState,
+    paneId: PaneId,
+    targetId: NodeId,
+  ): boolean => {
+    const doc = state.history?.present;
+    if (!doc || state.repair || !doc.nodes[targetId]) return false;
+    return getVisibleRows(doc, state.view.panes[paneId].expanded).includes(targetId);
+  };
+  const activatePaneInView = (view: ViewState, paneId: PaneId): ViewState => ({
+    ...view,
+    activePane: paneId,
+  });
 
-  return createStore<AppStoreState>((set, get) => {
+  const store = createStore<AppStoreState>((set, get) => {
     const presentDoc = (): DocumentState | null => get().history?.present ?? null;
 
     let preferenceSaveChain: Promise<void> = Promise.resolve();
@@ -491,7 +514,7 @@ export function createAppStore(provider: FileProvider) {
       const doc = state.history?.present;
       if (!doc || state.repair) return false;
       const node = doc.nodes[targetId];
-      if (!node || node.kind !== "folder") return false;
+      if (!node) return false;
       const visible = getVisibleRows(doc, state.view.panes[paneId].expanded);
       if (!visible.includes(targetId)) return false;
       set({
@@ -503,6 +526,17 @@ export function createAppStore(provider: FileProvider) {
         },
       });
       return true;
+    };
+
+    const failContextAction = (paneId: PaneId, message: string): false => {
+      const state = get();
+      set({
+        contextMenu: null,
+        view: activatePaneInView(state.view, paneId),
+        focusTreeRequest: state.focusTreeRequest + 1,
+        status: nextStatus(message, "error"),
+      });
+      return false;
     };
 
     const currentFileName = (state: AppStoreState): string => {
@@ -521,6 +555,7 @@ export function createAppStore(provider: FileProvider) {
     };
 
     const performQuit = (): void => {
+      invalidateActionGeneration();
       if (isWailsRuntime()) {
         quitApplication();
       } else {
@@ -529,6 +564,7 @@ export function createAppStore(provider: FileProvider) {
     };
 
     const performOpenFile = async (): Promise<void> => {
+      invalidateActionGeneration();
       const requestId = (openRequestSeq += 1);
       try {
         const file = await provider.openFile();
@@ -609,6 +645,7 @@ export function createAppStore(provider: FileProvider) {
       fingerprint: FileFingerprint,
       label: string,
     ): boolean => {
+      invalidateActionGeneration();
       if (result.validation.errors.length > 0) return false;
       const document = projectToDocument(result.raw, { filePath, fingerprint });
       const history = createHistory(document);
@@ -640,6 +677,7 @@ export function createAppStore(provider: FileProvider) {
       preferredOccId: OccId | null,
       statusText: string,
     ): void => {
+      invalidateActionGeneration();
       if (
         finishRepairIfClean(result, repair.filePath, repair.fingerprint, "document ready for editing")
       ) {
@@ -677,6 +715,7 @@ export function createAppStore(provider: FileProvider) {
     };
 
     const applyOpenedFile = (file: OpenedFile): void => {
+      invalidateActionGeneration();
       const result = loadPlacesBackup(file.content, {
         filePath: file.path,
         fingerprint: file.fingerprint,
@@ -922,6 +961,7 @@ export function createAppStore(provider: FileProvider) {
       },
 
       async openStartup() {
+        invalidateActionGeneration();
         const requestId = (openRequestSeq += 1);
         try {
           const file = await provider.openStartup();
@@ -2016,12 +2056,141 @@ export function createAppStore(provider: FileProvider) {
         set({ contextMenu: null });
       },
 
-      sortFolder(folderId) {
+      async openInFirefox(paneId, targetId) {
+        const state = get();
+        const doc = presentDoc();
+        if (!doc || state.repair) {
+          return failContextAction(paneId, "Open in Firefox failed: no editable document is open.");
+        }
+        if (!contextTargetIsVisible(state, paneId, targetId)) {
+          return failContextAction(
+            paneId,
+            "Open in Firefox failed: context menu target is no longer visible.",
+          );
+        }
+        const reason = getOpenInFirefoxError(
+          doc,
+          targetId,
+          state.pendingEditorDraft,
+          state.pendingEditorError,
+        );
+        if (reason) {
+          return failContextAction(paneId, `Open in Firefox failed: ${reason}`);
+        }
+        const node = doc.nodes[targetId];
+        const uri = node.raw.uri;
+        if (typeof uri !== "string") {
+          return failContextAction(paneId, "Open in Firefox failed: bookmark URI is missing.");
+        }
+        const title = getDisplayName(node) || "(untitled)";
+        const pendingStatus = nextStatus(`Opening "${title}" in Firefox…`);
+        const generation = actionGeneration;
+        const pendingStatusId = pendingStatus.id;
+        set({
+          contextMenu: null,
+          view: activatePaneInView(state.view, paneId),
+          focusTreeRequest: state.focusTreeRequest + 1,
+          status: pendingStatus,
+        });
+        const isCurrentRequest = () =>
+          actionGeneration === generation && get().status?.id === pendingStatusId;
+        try {
+          await provider.openInFirefox(uri);
+          if (isCurrentRequest()) {
+            set({ status: nextStatus(`Firefox launch requested for "${title}"`) });
+          }
+          return true;
+        } catch (error) {
+          if (isCurrentRequest()) {
+            set({
+              status: nextStatus(`Open in Firefox failed: ${errorMessage(error)}`, "error"),
+            });
+          }
+          return false;
+        }
+      },
+
+      addSeparatorBelow(paneId, targetId) {
         const state = get();
         const doc = presentDoc();
         if (!doc || state.repair || !state.history) {
-          set({ contextMenu: null });
-          return false;
+          return failContextAction(paneId, "Add separator failed: no editable document is open.");
+        }
+        if (!contextTargetIsVisible(state, paneId, targetId)) {
+          return failContextAction(
+            paneId,
+            "Add separator failed: context menu target is no longer visible.",
+          );
+        }
+        const env = createOperationEnv({
+          now: () => Date.now() * 1000,
+          nextId: doc.nextId,
+        });
+        const result = insertSeparatorBelow(doc, targetId, env);
+        if (!result.ok) {
+          return failContextAction(
+            paneId,
+            `Add separator failed: ${result.error ?? "rejected"}`,
+          );
+        }
+        const insertedIds = result.insertedIds ?? [];
+        const parentId = result.destinationParentId ?? doc.nodes[targetId].parentId;
+        if (insertedIds.length !== 1 || !parentId) {
+          return failContextAction(paneId, "Add separator failed: invalid operation result.");
+        }
+
+        const nextDoc = result.state;
+        const beforeFocus = snapshotViewFocus(state.view);
+        const otherPane: PaneId = paneId === "left" ? "right" : "left";
+        const nextPanes = { ...state.view.panes };
+        nextPanes[paneId] = selectInsertedInPane(
+          nextDoc,
+          state.view.panes[paneId],
+          parentId,
+          insertedIds,
+        );
+        nextPanes[otherPane] = reconcilePaneState(
+          nextDoc,
+          state.view.panes[otherPane],
+          state.view.panes[otherPane].expanded,
+        );
+        const nextView: ViewState = { activePane: paneId, panes: nextPanes };
+        const afterFocus = snapshotViewFocus(nextView);
+        const history = commitHistory(state.history, nextDoc, {
+          label: "Add separator",
+          viewBefore: beforeFocus,
+          viewAfter: afterFocus,
+        });
+        const target = doc.nodes[targetId];
+        const label =
+          target.kind === "separator"
+            ? "Separator"
+            : getDisplayName(target) || "(untitled)";
+        const undoShortcut = isMacPlatform() ? "Cmd+Z" : "Ctrl+Z";
+        set({
+          history,
+          view: nextView,
+          clipboard: reconcileClipboard(nextDoc, state.clipboard),
+          contextMenu: null,
+          inspectorOpen: true,
+          focusTreeRequest: state.focusTreeRequest + 1,
+          status: nextStatus(`Added separator below "${label}" — ${undoShortcut} to undo`),
+        });
+        return true;
+      },
+
+      sortFolder(folderId, paneId) {
+        const state = get();
+        const doc = presentDoc();
+        const targetPane = paneId ?? state.contextMenu?.paneId ?? state.view.activePane;
+        if (!doc || state.repair || !state.history) {
+          return failContextAction(targetPane, "Sort failed: no editable document is open.");
+        }
+        if (!contextTargetIsVisible(state, targetPane, folderId)) {
+          return failContextAction(
+            targetPane,
+            "Sort failed: context menu target is no longer visible.",
+          );
         }
         const env = createOperationEnv({
           now: () => Date.now() * 1000,
@@ -2034,18 +2203,16 @@ export function createAppStore(provider: FileProvider) {
           createTitleComparator(),
         );
         if (!result.ok) {
-          set({
-            contextMenu: null,
-            status: nextStatus(
-              `Sort failed: ${result.error ?? "rejected"}`,
-              "error",
-            ),
-          });
-          return false;
+          return failContextAction(
+            targetPane,
+            `Sort failed: ${result.error ?? "rejected"}`,
+          );
         }
         if (!result.changed) {
           set({
             contextMenu: null,
+            view: activatePaneInView(state.view, targetPane),
+            focusTreeRequest: state.focusTreeRequest + 1,
             status: nextStatus("Already sorted"),
           });
           return false;
@@ -2053,7 +2220,7 @@ export function createAppStore(provider: FileProvider) {
         const nextDoc = result.state;
         const beforeFocus = snapshotViewFocus(state.view);
         const nextView: ViewState = {
-          activePane: state.view.activePane,
+          activePane: targetPane,
           panes: {
             left: reconcilePaneState(
               nextDoc,
@@ -2078,6 +2245,7 @@ export function createAppStore(provider: FileProvider) {
           view: nextView,
           clipboard: reconcileClipboard(nextDoc, state.clipboard),
           contextMenu: null,
+          focusTreeRequest: state.focusTreeRequest + 1,
           status: nextStatus(describeSortMessage(nextDoc, folderId)),
         });
         return true;
@@ -2357,6 +2525,17 @@ export function createAppStore(provider: FileProvider) {
       },
     };
   });
+
+  store.subscribe((state, previous) => {
+    if (!state.contextMenu) return;
+    const documentChanged =
+      state.history?.present !== previous.history?.present || state.repair !== previous.repair;
+    const viewChanged = state.view !== previous.view;
+    if (documentChanged || viewChanged) {
+      store.getState().closeContextMenu();
+    }
+  });
+  return store;
 }
 
 export type AppStore = ReturnType<typeof createAppStore>;

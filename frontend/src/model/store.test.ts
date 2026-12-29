@@ -1195,7 +1195,7 @@ describe("Milestone 6 context menu and folder sorting store actions", () => {
     expect(state.view.panes.left.cursorId).toBe("bbbbbbbbbbbb");
     expect(state.view.panes.right.selection).toEqual(["dddddddddddd"]);
     expect(state.view.panes.right.cursorId).toBe("dddddddddddd");
-    expect(state.view.activePane).toBe("right");
+    expect(state.view.activePane).toBe("left");
     expect(state.view.panes.left.expanded.has("menu________")).toBe(true);
     expect(state.view.panes.right.expanded.has("menu________")).toBe(true);
     // Only moved children and the folder get timestamp bumps.
@@ -1221,6 +1221,7 @@ describe("Milestone 6 context menu and folder sorting store actions", () => {
     expect(state.view.panes.left.selection).toEqual(["bbbbbbbbbbbb"]);
     expect(state.view.panes.right.selection).toEqual(["dddddddddddd"]);
     expect(state.status?.text).toBe("Undo: Sort");
+    expect(state.view.activePane).toBe("right");
     expect(isAppDirty(state)).toBe(false);
 
     store.getState().redo();
@@ -1229,6 +1230,7 @@ describe("Milestone 6 context menu and folder sorting store actions", () => {
     expect(state.view.panes.left.cursorId).toBe("bbbbbbbbbbbb");
     expect(state.view.panes.right.cursorId).toBe("dddddddddddd");
     expect(state.status?.text).toBe("Redo: Sort");
+    expect(state.view.activePane).toBe("left");
     expect(isAppDirty(state)).toBe(true);
   });
 
@@ -1260,17 +1262,18 @@ describe("Milestone 6 context menu and folder sorting store actions", () => {
     expect(store.getState().sortFolder("unfiled_____")).toBe(false);
     expect(store.getState().status?.text).toBe("Already sorted");
 
-    // Leaf target is rejected with an error status and closes the menu.
-    expect(store.getState().openContextMenu("left", "aaaaaaaaaaaa", { x: 1, y: 2 })).toBe(false);
-    expect(store.getState().contextMenu).toBeNull();
+    // Leaf menus open, but the folder-only Sort action rejects the target.
+    expect(store.getState().openContextMenu("left", "aaaaaaaaaaaa", { x: 1, y: 2 })).toBe(true);
+    expect(store.getState().contextMenu?.targetId).toBe("aaaaaaaaaaaa");
     expect(store.getState().sortFolder("aaaaaaaaaaaa")).toBe(false);
+    expect(store.getState().contextMenu).toBeNull();
     state = store.getState();
     expect(state.status?.kind).toBe("error");
     expect(state.status?.text).toMatch(/Sort failed:.*Only folders/i);
     expect(state.history).toBe(sortedHistory);
   });
 
-  it("opens context menus for visible folder cursor rows only and resets on file open", async () => {
+  it("opens context menus for visible folder and non-folder cursor rows and resets on file open", async () => {
     const store = await openRichSortStore();
     expect(store.getState().openContextMenuForCursor()).toBe(false); // no cursor
     expect(store.getState().contextMenu).toBeNull();
@@ -1288,8 +1291,8 @@ describe("Milestone 6 context menu and folder sorting store actions", () => {
       position: null,
     });
     store.getState().selectRow("left", "aaaaaaaaaaaa");
-    expect(store.getState().openContextMenuForCursor()).toBe(false); // leaf
-    expect(store.getState().contextMenu?.targetId).toBe("menu________");
+    expect(store.getState().openContextMenuForCursor()).toBe(true);
+    expect(store.getState().contextMenu?.targetId).toBe("aaaaaaaaaaaa");
     store.getState().closeContextMenu();
     expect(store.getState().contextMenu).toBeNull();
 
@@ -2731,7 +2734,7 @@ describe("delete store cleanup, clipboard, and warnings", () => {
     expect(state.focusTreeRequest).toBe(focusBefore + 1);
   });
 
-  it("preserves pending editor/focus state and context menus for surviving nodes and reports singular status", async () => {
+  it("preserves surviving editor/focus state but closes context menus on document mutation", async () => {
     const store = await openDeleteStore();
     store.getState().toggleExpanded("left", "menu________");
     store.getState().selectRow("left", DELETE_BEFORE);
@@ -2760,7 +2763,7 @@ describe("delete store cleanup, clipboard, and warnings", () => {
     expect(state.pendingEditorError).toBe(before.pendingEditorError);
     expect(state.pendingEditorDraft).toBe(before.pendingEditorDraft);
     expect(state.focusFieldRequest).toBe(before.focusFieldRequest);
-    expect(state.contextMenu).toBe(before.contextMenu);
+    expect(state.contextMenu).toBeNull();
     expect(state.focusTreeRequest).toBe(focusBefore + 1);
     expect(state.status).toMatchObject({
       text: `Deleted "Before" (1 node) — ${deleteUndoShortcut(isMacPlatform())} to undo`,
