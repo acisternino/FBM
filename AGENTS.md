@@ -12,7 +12,7 @@ The shared synthetic test fixture is `testdata/bookmarks-sample.json` (300 ficti
 
 ## Current status
 
-**Current status:** Public early 0.3.0 preview ([GitHub](https://github.com/acisternino/FBM)).
+**Current status:** Public early 0.4.0 preview ([GitHub](https://github.com/acisternino/FBM)).
 Milestones 1–9, Preferences/themes, UI polish, Makefile shortcuts, the
 portable synthetic-fixture cleanup, Delete, the non-folder context-menu
 milestone, and the folder **New folder inside** milestone (13) are implemented.

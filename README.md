@@ -33,7 +33,7 @@ interface.
 
 Target platforms: Windows, macOS and Linux (no mobile).
 
-**Status:** Early 0.3.0 preview. General node creation remains out of scope
+**Status:** Early 0.4.0 preview. General node creation remains out of scope
 except the approved **Add separator below** and **New folder inside** commands.
 **Open in Firefox** supports HTTP(S) only—`place:` was disabled after a
 real-Firefox compatibility spike. See the
