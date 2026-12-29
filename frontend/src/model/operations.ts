@@ -13,6 +13,7 @@ import type {
 import {
   BUILTIN_FOLDER_ROOTS,
   allocateFreshIdentity,
+  createFolder,
   createSeparator,
   getKindFromObject,
   getDisplayName,
@@ -32,11 +33,12 @@ import {
   exceedsMaxDepthAt,
   getSubtreeHeight,
   isDescendant,
-  isExtraRootSubtree,
   isLockedForMutation,
+  validateDestination,
 } from "./guards";
 import { payloadSelection } from "./selection";
 import { planDelete } from "./delete";
+import { planFolderInside } from "./folder";
 import { planSeparatorBelow } from "./separator";
 import { resolveDrop, type DropMode, type DropTarget } from "./dnd";
 
@@ -77,24 +79,6 @@ function resolvePayloadIds(
     return { error: `Nothing to ${verb}.` };
   }
   return { ids };
-}
-
-function validateDestination(
-  state: DocumentState,
-  parentId: NodeId,
-): { parent: DocNode } | { error: string } {
-  if (parentId === state.rootId) {
-    return { error: "Cannot add a child to the document root." };
-  }
-  const parent = state.nodes[parentId];
-  if (!parent) return { error: `Destination folder "${parentId}" not found.` };
-  if (isExtraRootSubtree(state, parentId)) {
-    return { error: "This root-level node is read-only." };
-  }
-  if (parent.kind !== "folder") {
-    return { error: "Destination is not a folder." };
-  }
-  return { parent };
 }
 
 function cloneRawDeep(raw: Record<string, unknown>): Record<string, unknown> {
@@ -357,6 +341,75 @@ export function deleteNodes(
     ok: true,
     changed: true,
     removedIds: [...planned.removedIds],
+  };
+}
+
+/** Append one canonical empty folder as the target folder's last child. */
+export function insertFolderInside(
+  state: DocumentState,
+  targetId: NodeId,
+  env: OperationEnv,
+): OperationResult {
+  const planned = planFolderInside(state, targetId);
+  if (!planned.ok) return failure(state, planned.error);
+  const { parentId, insertIndex } = planned.plan;
+
+  let now: number;
+  try {
+    now = env.now();
+  } catch {
+    return failure(state, "Could not read the timestamp for the folder.");
+  }
+  if (!Number.isSafeInteger(now) || now < 0) {
+    return failure(state, "Could not create the folder with a valid timestamp.");
+  }
+
+  const takenGuids = new Set<string>(Object.keys(state.nodes));
+  const takenIds = new Set<number>();
+  for (const node of Object.values(state.nodes)) {
+    const id = getNumericId(node);
+    if (id !== null) takenIds.add(id);
+  }
+  const created = createFolder(
+    insertIndex,
+    now,
+    env,
+    takenGuids,
+    takenIds,
+    state.nextId,
+  );
+  if (!created) {
+    return failure(state, "Could not allocate fresh identities for the folder.");
+  }
+
+  const parent = state.nodes[parentId];
+  const newNodes: Record<NodeId, DocNode> = { ...state.nodes };
+  setOwn(newNodes, created.guid, {
+    id: created.guid,
+    kind: "folder",
+    parentId,
+    children: [],
+    raw: created.raw,
+  });
+  const children = [...parent.children];
+  children.push(created.guid);
+  newNodes[parentId] = {
+    ...parent,
+    children,
+    raw: touchNodeRaw(parent.raw, now),
+  };
+
+  return {
+    state: {
+      ...state,
+      nodes: newNodes,
+      nextId: Math.max(state.nextId, created.nextHighWater),
+      dirty: true,
+    },
+    ok: true,
+    changed: true,
+    insertedIds: [created.guid],
+    destinationParentId: parentId,
   };
 }
 

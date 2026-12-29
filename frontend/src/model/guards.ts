@@ -1,7 +1,7 @@
 /**
  * Structural guards shared by operations, selection and clipboard helpers.
  */
-import type { DocumentState, NodeId } from "./types";
+import type { DocumentState, DocNode, NodeId } from "./types";
 import { isBuiltinFolderGuid, MAX_DOCUMENT_DEPTH } from "../schema/places/adapter";
 
 export function isDocumentRoot(state: DocumentState, id: NodeId): boolean {
@@ -42,6 +42,31 @@ export function isLockedForMutation(state: DocumentState, id: NodeId): boolean {
 
 export function isInExtraRootSubtree(state: DocumentState, id: NodeId): boolean {
   return isExtraRootSubtree(state, id);
+}
+
+/**
+ * Destination-folder editability checks shared by move/copy/paste and
+ * folder creation. Built-in root contents are editable; the document root,
+ * extra/legacy root subtrees, missing nodes and non-folder destinations are
+ * rejected. Do not replace this with isLockedForMutation(parentId), which
+ * intentionally locks the built-in root folders themselves.
+ */
+export function validateDestination(
+  state: DocumentState,
+  parentId: NodeId,
+): { parent: DocNode } | { error: string } {
+  if (parentId === state.rootId) {
+    return { error: "Cannot add a child to the document root." };
+  }
+  const parent = state.nodes[parentId];
+  if (!parent) return { error: `Destination folder "${parentId}" not found.` };
+  if (isExtraRootSubtree(state, parentId)) {
+    return { error: "This root-level node is read-only." };
+  }
+  if (parent.kind !== "folder") {
+    return { error: "Destination is not a folder." };
+  }
+  return { parent };
 }
 
 export function isDescendant(state: DocumentState, candidateId: NodeId, ancestorId: NodeId): boolean {

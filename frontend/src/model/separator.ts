@@ -1,4 +1,4 @@
-/** Strict planning for the approved separator-only creation command. */
+/** Strict planning for the approved "Add separator below" creation command. */
 import type { DocumentState, NodeId } from "./types";
 import {
   exceedsMaxDepthAt,

@@ -1,6 +1,6 @@
 /**
  * Canonical Firefox Places separator creation for the explicitly approved
- * "Add separator below" command. General node creation remains out of scope.
+ * "Add separator below" command. Other general node creation remains out of scope.
  */
 import type { OperationEnv } from "../../model/types";
 import { allocateFreshIdentity } from "./identity";

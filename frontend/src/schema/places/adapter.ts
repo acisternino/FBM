@@ -63,6 +63,7 @@ export {
   type FreshIdentityAllocation,
   type OperationEnvOptions,
 } from "./identity";
+export { createFolder, type CreatedFolder } from "./folder";
 export { createSeparator, type CreatedSeparator } from "./separator";
 export {
   assessOpenInFirefoxUri,
