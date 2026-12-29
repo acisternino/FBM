@@ -5,7 +5,8 @@
  * Generates representative saved outputs from the actual FBM schema/model/save
  * pipeline (edit, move, copy with rewritten place: ref, folder sort with
  * separators, repaired document, linearized single-line save, delete with a
- * surviving dangling place: ref, and separator insertion), restores each
+ * surviving dangling place: ref, separator insertion, and empty-folder
+ * creation), restores each
  * into a fresh disposable headless Firefox profile via Marionette chrome APIs,
  * exports the restored tree back out of Firefox, and verifies the imported
  * semantics.
@@ -733,6 +734,69 @@ async function main() {
         assert(
           created.node.type === "text/x-moz-place-separator",
           `inserted separator type = ${created.node.type}`,
+        );
+      },
+    });
+  }
+
+  // 9. Create an empty folder inside Bookmarks Menu through the real operation
+  //    and save. Verify Firefox preserves the empty folder's GUID/title/type,
+  //    parent and exact last-child order on export.
+  {
+    const loaded = adapter.loadPlacesBackup(
+      JSON.stringify(builders.createRichPlacesDoc()),
+    );
+    assert(loaded.status === "ok", `rich folder fixture should load, got ${loaded.status}`);
+    const doc = loaded.document;
+    const created = operations.insertFolderInside(doc, "menu________", makeEnv(doc));
+    assert(
+      created.ok && created.changed && created.insertedIds?.length === 1,
+      `folder creation failed: ${created.error}`,
+    );
+    const newId = created.insertedIds[0];
+    const expectedOrder = [
+      "aaaaaaaaaaaa",
+      "ssssssssssss",
+      "bbbbbbbbbbbb",
+      "ffffffffffff",
+      "dddddddddddd",
+      newId,
+    ];
+    assert(
+      JSON.stringify(created.state.nodes["menu________"].children) ===
+        JSON.stringify(expectedOrder),
+      "folder creation produced an unexpected in-memory order",
+    );
+    const createdNode = created.state.nodes[newId];
+    assert(createdNode.children.length === 0, "created folder must be empty in memory");
+    const prepared = adapter.prepareSave(created.state);
+    assert(prepared.ok, "folder creation candidate invalid");
+    const outputPath = path.join(workDir, "09-create-empty-folder.json");
+    fs.writeFileSync(outputPath, prepared.text);
+    cases.push({
+      name: "create-empty-folder",
+      inputPath: outputPath,
+      expectedNodeCount: Object.keys(created.state.nodes).length,
+      verify(exportedRoot) {
+        const menu = findBookmark(exportedRoot, "menu________");
+        assert(menu, "menu missing after empty-folder restore");
+        const actualOrder = (menu.node.children || []).map((child) => child.guid);
+        assert(
+          JSON.stringify(actualOrder) === JSON.stringify(expectedOrder),
+          `empty-folder order mismatch: got ${JSON.stringify(actualOrder)} expected ${JSON.stringify(expectedOrder)}`,
+        );
+        const folder = findBookmark(exportedRoot, newId);
+        assert(folder, `created folder ${newId} missing or GUID not preserved`);
+        assert(folder.parent.guid === "menu________", "created folder has wrong parent");
+        assert(folder.node.title === "New folder", `created folder title = ${folder.node.title}`);
+        assert(folder.node.typeCode === 2, `created folder typeCode = ${folder.node.typeCode}`);
+        assert(
+          folder.node.type === "text/x-moz-place-container",
+          `created folder type = ${folder.node.type}`,
+        );
+        assert(
+          !folder.node.children || folder.node.children.length === 0,
+          `created folder is no longer empty after restore: ${JSON.stringify(folder.node.children)}`,
         );
       },
     });
