@@ -4,11 +4,12 @@
 > certification. The original automated results used a local 5,190-node fixture.
 > All six original Firefox cases were rerun successfully on 2026-12-26; all
 > seven cases, including Delete, passed again on 2026-12-27 with the tracked
-> 300-node synthetic fixture; all eight cases, including separator insertion,
-> passed on 2026-12-29. Packaging names and hashes below are historical
-> and must be regenerated before a release. Section 4 remains a manual checklist.
+> 300-node synthetic fixture; all nine cases, including separator insertion and
+> empty-folder creation, passed on 2026-12-29. Packaging names and hashes below
+> are historical and must be regenerated before a release. Section 4 remains a
+> manual checklist.
 
-Date: 2026-12-26; Delete acceptance updated 2026-12-27; context-menu acceptance updated 2026-12-29. Host used for automated checks: Fedora Linux 45 (x86_64),
+Date: 2026-12-26; Delete acceptance updated 2026-12-27; context-menu and folder-creation acceptance updated 2026-12-29. Host used for automated checks: Fedora Linux 45 (x86_64),
 Firefox 162.0.2 (`/usr/bin/firefox`), Wails v3.2.0, Go 1.27.5, Node.js 24.22.3,
 npm 11.19.1, git 2.98.0, and system Chromium 159 for Playwright (WebKit
 binaries were not installed).
@@ -31,11 +32,11 @@ uncompressed Places backup), `FIREFOX_BIN` (default `firefox`), and
 and disposable profiles under a temp directory for inspection; by default the
 temp directory is removed.
 
-The script reads its input fixture **read-only** and generates eight
+The script reads its input fixture **read-only** and generates nine
 representative saved outputs through the actual FBM schema/model/save pipeline
 (`loadPlacesBackup`, `editNode`, `moveNodes`, `copyNodes`, `deleteNodes`,
-`insertSeparatorBelow`, `sortFolder`, `applyRepair`/`applyRawFieldEdit`,
-`projectToDocument`, `prepareSave`):
+`insertSeparatorBelow`, `insertFolderInside`, `sortFolder`,
+`applyRepair`/`applyRawFieldEdit`, `projectToDocument`, `prepareSave`):
 
 1. **edit** — title (Unicode `✓ café 😀`), URI (`&` query chars) and canonical
    tag edits on a sample bookmark.
@@ -65,6 +66,14 @@ representative saved outputs through the actual FBM schema/model/save pipeline
    `aaaaaaaaaaaa`, `ssssssssssss`, `bbbbbbbbbbbb`, new separator,
    `ffffffffffff`, `dddddddddddd`. Non-separator neighbors avoid relying on
    consecutive/trailing-separator normalization.
+9. **create-empty-folder** — uses `createRichPlacesDoc()` and appends an empty
+   folder inside `menu________` through the real `insertFolderInside`
+   operation. Verifies the new EMPTY folder's GUID, title (`New folder`), type
+   (`text/x-moz-place-container` / typeCode 2), parent (`menu________`), exact
+   last-child order (`aaaaaaaaaaaa`, `ssssssssssss`, `bbbbbbbbbbbb`,
+   `ffffffffffff`, `dddddddddddd`, new folder), and that it remains empty after
+   Firefox import/export. This is the critical empty-folder compatibility gate;
+   saved empty folders omit `children`.
 
 Each output is restored into a **fresh disposable headless Firefox profile**
 using Marionette chrome APIs (`MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1`):
@@ -78,8 +87,9 @@ The script then verifies the Firefox-exported tree (node count, built-in roots,
 edited values/tags, moved parent, copied folder/rewritten place URI, exact
 sorted child order with separators fixed, repaired identity/type/root marker,
 linearized saved content, deleted-subtree absence and unchanged dangling
-`place:` URI, plus inserted separator GUID/type/position/neighbors) and also
-re-runs FBM's load pipeline over the Firefox export.
+`place:` URI, inserted separator GUID/type/position/neighbors, and created
+empty-folder GUID/title/type/parent/exact order/emptiness) and also re-runs
+FBM's load pipeline over the Firefox export.
 
 ### Current synthetic-fixture results (Firefox 162.0.2, 2026-12-29)
 
@@ -93,11 +103,12 @@ re-runs FBM's load pipeline over the Firefox export.
 | linearized | 67,376 | 268 | 300 | PASS |
 | delete-with-dangling-place-ref | 106,517 | 267 | 298 | PASS |
 | insert-separator | 4,529 | 7 | 15 | PASS |
+| create-empty-folder | 4,539 | 7 | 15 | PASS |
 
-All eight current cases passed. The first seven use `testdata/bookmarks-sample.json`;
-the separator case uses the deterministic synthetic `createRichPlacesDoc()` fixture.
-All fixtures are entirely synthetic, read-only during the test, and require no
-personal bookmarks file.
+All nine current cases passed. The first seven use `testdata/bookmarks-sample.json`;
+the separator and empty-folder cases use the deterministic synthetic
+`createRichPlacesDoc()` fixture. All fixtures are entirely synthetic, read-only
+during the test, and require no personal bookmarks file.
 
 ### Open in Firefox compatibility spike (2026-12-29)
 
@@ -315,8 +326,11 @@ Run on real **Linux (GTK4 + WebKitGTK 6.0)**, **Windows 10/11 (WebView2)** and
       commit, tag chips/autocomplete/duplicates/delete-all, pending invalid blocks
       Save and focuses field.
 - [ ] Alt+↑/↓ reorder; Shift+click/arrows selection; expansion keys/Tab panes.
-- [ ] Folder context menu via right-click, Shift+F10 and Menu key; folders-first
-      per-section sort, separators fixed, undo/redo/status summary.
+- [ ] Folder context menu via right-click, Shift+F10 and Menu key; New folder
+      inside listed before Sort by title, disabled reasons, default `New folder`
+      title/duplicates, built-in-root destination, originating-pane focus/tree
+      focus/inspector open, and folders-first per-section sort, separators fixed,
+      undo/redo/status summary.
 - [ ] Plain Delete removes selection/cursor targets and folder subtrees; macOS
       tree Backspace works, text inputs/modified shortcuts are safe, repeat is
       ignored, and undo/redo restores nodes and both panes' focus/expansion.
@@ -339,6 +353,11 @@ Run on real **Linux (GTK4 + WebKitGTK 6.0)**, **Windows 10/11 (WebView2)** and
       without a launcher call; pending URI draft/error targeting is correct.
 - [ ] Separator middle/end/consecutive insertion, lock rejection, dual-pane
       undo/redo, exact saved fields, and originating-pane selection/focus.
+- [ ] New folder inside creates one empty last child with default title, no
+      naming dialog or title focus, preserves duplicate titles, reconciles the
+      other pane, restores exact identity/timestamps/view/dirty state across
+      undo/redo, keeps clipboard entries valid, and saves an empty folder with
+      `children` omitted and normalized indexes.
 
 ### Real-WebView pointer DnD (D12/§8)
 - [ ] Pointer drag threshold/preview with count badge/move-copy mode; no native

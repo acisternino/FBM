@@ -1,6 +1,6 @@
 # Implementation change plan — Non-folder context-menu actions
 
-Status: **implemented 2026-12-29 with HTTP(S)-only Open in Firefox scope (revised by maintainer after the `place:` spike failed). The separator-only D2 exception is approved and recorded. Native launcher, UI wiring, acceptance tests, and documentation are complete. `place:` is explicitly disabled and must not be launched.**
+Status: **implemented 2026-12-29 with HTTP(S)-only Open in Firefox scope (revised by maintainer after the `place:` spike failed). The separator-only D2 exception is approved and recorded. Native launcher, UI wiring, acceptance tests, and documentation are complete. `place:` is explicitly disabled and must not be launched.** This document records Milestone 12 scope; Milestone 13 later added the approved single-folder **New folder inside** command (see `docs/implementation-plan.md` §7.3 and `docs/milestones.md`).
 Repository: this project checkout (Wails v3 + Go shell + React/TypeScript frontend).
 
 ## 1. Goal

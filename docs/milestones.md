@@ -2,6 +2,53 @@
 
 Historical, development-facing notes moved out of the README. This document keeps per-milestone implementation details and verification notes, including Preferences and Delete internals, for contributors who need them. The user-facing overview lives in [`README.md`](../README.md); the authoritative specification is [`docs/implementation-plan.md`](implementation-plan.md), with acceptance and packaging evidence in [`docs/m9-acceptance.md`](m9-acceptance.md).
 
+## New folder inside (Milestone 13)
+
+- **Approved scope**: D2 was revised again on 2026-12-29 to allow one
+  additional creation command: folder rows expose **New folder inside** before
+  **Sort by title**. General creation remains out of scope. Activation appends
+  exactly one new folder as the clicked folder's LAST child with default title
+  `New folder`; there is no confirmation, naming dialog, automatic title focus,
+  numbering/unique-name rewriting, toolbar/menu command, or global shortcut.
+  Duplicate titles are valid, and multi-selection never batches creation.
+- **Schema/model**: `schema/places/folder.ts` provides the canonical folder
+  factory exported through the Places adapter; it reuses
+  `allocateFreshIdentity` with no second allocator and writes exact raw key
+  order `guid`, `title`, `index`, `dateAdded`, `lastModified`, `id`,
+  `typeCode: 2`, `type: "text/x-moz-place-container"`, with no `root`,
+  `children`, `uri`, `tags`, `iconUri`, or unknown fields. `model/folder.ts`
+  plans against `validateDestination`-style guards (built-in root contents
+  allowed; document root, extra/legacy root subtrees, stale/missing/non-folder
+  targets, repair mode, and depth violations rejected). `insertFolderInside`
+  completes validation before allocation and treats thrown timestamp/GUID/ID
+  failures or exhaustion atomically.
+- **Mutation/history**: only the new node, the parent children/`lastModified`
+  (clamped ≥ `dateAdded`), and monotonic `nextId` change; existing siblings keep
+  raw fields/timestamps, empty folders omit `children`, and indexes normalize on
+  save. One **Add folder** history entry restores exact GUID/numeric
+  ID/timestamps/position plus supported active-pane/selection/cursor/dirty state;
+  redo reuses the same identity, `nextId` never decreases, existing clipboard
+  entries remain valid, and the originating pane becomes active with the
+  destination auto-expanded and the new folder selected/cursor/anchor. The
+  other pane reconciles while preserving GUID-based state.
+- **Context-menu/UI**: the originating pane's tree receives focus (not the
+  title input), the inspector opens on the new folder, and pending editor
+  draft/error/focus state is cleared so it cannot attach to the new folder.
+  Disabled menu items expose accessible reasons. Success status is
+  `Added folder inside "<label>" — Ctrl+Z/Cmd+Z to undo` with the
+  platform-appropriate modifier and friendly built-in-root labels. Existing
+  folder-menu focus expectations were intentionally updated for the new first
+  item.
+- **Verification (2026-12-29)**: `make check` passed version sync, typecheck,
+  Go tests, **405 Vitest tests** (33 files), and **38 Chromium Playwright tests**.
+  Vitest jsdom concurrency is capped at four workers after the larger suite
+  exposed CPU/memory timeout contention; test timeouts and coverage were not
+  weakened. `make build` passed; `make test-firefox` passed **9/9 actual cases** with
+  Firefox 162.0.2. The new `create-empty-folder` case used 4,539 input bytes,
+  imported 7 bookmarks, round-tripped 15 nodes, and verified the empty folder's
+  GUID, title, type/typeCode, parent, exact last-child order, and continued
+  emptiness. Real-WebView/per-OS manual checks remain unrun.
+
 ## Non-folder context-menu actions (Milestone 12)
 
 - **Approved scope**: D2 was revised on 2026-12-29 to allow only separator

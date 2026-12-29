@@ -14,12 +14,13 @@ The shared synthetic test fixture is `testdata/bookmarks-sample.json` (300 ficti
 
 **Current status:** Public early 0.3.0 preview ([GitHub](https://github.com/acisternino/FBM)).
 Milestones 1–9, Preferences/themes, UI polish, Makefile shortcuts, the
-portable synthetic-fixture cleanup, Delete, and the non-folder context-menu
-milestone are implemented. General creation remains out of scope except the
-approved separator-only **Add separator below** command. **Open in Firefox** is
-HTTP(S)-only; `place:` is disabled after the 2026-12-29 compatibility spike.
-No additional feature milestone is currently scheduled. Real-WebView, per-OS
-packaging, signing, and notarization checks remain release tasks; see
+portable synthetic-fixture cleanup, Delete, the non-folder context-menu
+milestone, and the folder **New folder inside** milestone (13) are implemented.
+General creation remains out of scope except the approved **Add separator
+below** and **New folder inside** commands. **Open in Firefox** is HTTP(S)-only;
+`place:` is disabled after the 2026-12-29 compatibility spike. No additional
+feature milestone is currently scheduled. Real-WebView, per-OS packaging,
+signing, and notarization checks remain release tasks; see
 `docs/m9-acceptance.md`. Historical milestone details are in `docs/milestones.md`.
 
 ## Working agreements
@@ -96,7 +97,7 @@ packaging, signing, and notarization checks remain release tasks; see
   stays in `schema/places/references.ts` and never rewrites survivors. Deletes
   of ≥10 distinct nodes require confirmation; every success is one history
   entry with per-pane pre-delete fallback and narrow expansion restoration.
-- **Context menu and separator creation:** all non-folder rows expose Open/Add with independent availability and accessible disabled reasons. Keep separator planning/creation pure in the frontend, with strict target/parent guards, fresh GUID/high-water ID allocation, canonical raw key order, atomic thrown-allocation failures, and one history entry. Always insert at `targetIndex + 1`, including end/consecutive cases. Context actions use the originating pane for focus/active state; document/view mutations invalidate stale menus, while pending editor changes revalidate disabled states in place. General node creation remains prohibited.
+- **Context menu, separator and folder creation:** all non-folder rows expose Open/Add with independent availability and accessible disabled reasons; folder rows expose **New folder inside** before **Sort by title**. Keep separator/folder planning and creation pure in the frontend, with strict target/parent guards, fresh GUID/high-water ID allocation, canonical raw key order, atomic thrown-allocation failures, and one history entry each. Always insert separators at `targetIndex + 1`, including end/consecutive cases. Folder creation appends exactly one empty folder with default title `New folder` (no numbering/rewriting) as the clicked folder's last child; built-in-root contents are allowed, but the document root, extra-root subtrees, stale/invisible targets, repair mode, and depth violations are rejected. Context actions use the originating pane for focus/active state; document/view mutations invalidate stale menus, while pending editor changes revalidate disabled states in place. General node creation remains prohibited.
 - **Firefox launcher:** Open uses the clicked bookmark's committed HTTP(S) URI only; `place:` is explicitly disabled after the failed 2026-12-29 spike. Frontend and Go share the URI contract and reject unsupported schemes before launch. `internal/firefox` performs native discovery/preflight and direct `os/exec` argument passing, never a shell or default-browser fallback. `FIREFOX_BIN` accepts an exact path or bare `PATH` name. Async launch success is not navigation proof; real-WebView/per-OS checks remain explicit.
 - **Preferences and theme:** application settings only (never in the bookmarks
   document, undo/redo, or dirty state). Frontend owns the pure
@@ -121,8 +122,9 @@ packaging, signing, and notarization checks remain release tasks; see
   atomic save, backup, fingerprint, Firefox URI/discovery/launcher).
 - Before claiming work is done: run the relevant tests and build, and state
   clearly what was run and what was not. Firefox restore acceptance is
-  automated via `make test-firefox` (eight cases including linearized output,
-  delete with a surviving dangling `place:` reference, and separator insertion);
+  automated via `make test-firefox` (nine cases including linearized output,
+  delete with a surviving dangling `place:` reference, separator insertion, and
+  empty-folder creation);
   real-WebView checks (drag-and-drop, native dialogs/lifecycle prompts,
   preference file path per OS, font presets at 900×560/1200×760, Theme
   System/Light/Dark and both palettes at all presets, 20k-node performance,

@@ -19,9 +19,10 @@ interface.
 - Sorts a folder's direct children by title through its context menu: within
   each section delimited by separators, folders come first and every group is
   sorted alphabetically without crossing separators.
-- Opens HTTP(S) bookmarks in Firefox and inserts a separator below any clicked
-  non-folder row through the shared context menu. Separator insertion is the
-  only approved node-creation command and is fully undoable.
+- Opens HTTP(S) bookmarks in Firefox, inserts a separator below any clicked
+  non-folder row, and creates an empty default folder inside any clicked folder
+  through the shared context menu. These are the only approved node-creation
+  commands and are fully undoable.
 - Loads damaged documents in a repair mode (inspect, apply targeted fixes and
   explicit repairs; nothing is silently rewritten).
 - Saves Firefox-loadable UTF-8 JSON atomically (2-space indented by default, or
@@ -32,11 +33,11 @@ interface.
 
 Target platforms: Windows, macOS and Linux (no mobile).
 
-**Status:** Early 0.3.0 preview. General node creation remains out of scope;
-the separator-only **Add separator below** command is implemented. **Open in
-Firefox** supports HTTP(S) only—`place:` was disabled after a real-Firefox
-compatibility spike. Real-WebView and per-OS packaging validation is still in
-progress (see the [acceptance and release checklist](docs/m9-acceptance.md)).
+**Status:** Early 0.3.0 preview. General node creation remains out of scope
+except the approved **Add separator below** and **New folder inside** commands.
+**Open in Firefox** supports HTTP(S) only—`place:` was disabled after a
+real-Firefox compatibility spike. Real-WebView and per-OS packaging validation
+is still in progress (see the [acceptance and release checklist](docs/m9-acceptance.md)).
 
 ## Screenshots
 
@@ -109,7 +110,20 @@ GUIDs are left unchanged and produce a non-blocking warning.
 ### Context-menu actions
 
 Right-click a row, or focus it and press `Shift+F10` / the `Menu` key. Folder
-rows offer **Sort by title**. Bookmark, separator, and opaque rows offer:
+rows offer:
+
+- **New folder inside** — appends exactly one new empty folder titled
+  `New folder` as the clicked folder's last child. There is no dialog or
+  automatic title focus, and duplicate titles are allowed. Built-in root
+  contents are valid destinations; the document root, read-only extra-root
+  subtrees, stale/invisible targets, repair mode, and depth violations are
+  rejected. It creates one undoable **Add folder** history entry, selects the
+  new folder, opens the inspector, keeps focus on the tree, and activates the
+  originating pane.
+- **Sort by title** — sorts the clicked folder's direct children within
+  separator-delimited sections, folders first.
+
+Bookmark, separator, and opaque rows offer:
 
 - **Open in Firefox** — opens the clicked bookmark's last committed HTTP(S) URI
   through the native Firefox launcher without saving or changing the document,
@@ -126,8 +140,11 @@ rows offer **Sort by title**. Bookmark, separator, and opaque rows offer:
 
 Merely opening the menu does not change selection, cursor, or active pane.
 Cancelling or invoking a command activates and focuses the originating pane;
-Add selects the new separator there. Undo/redo restores the supported previous
-selection/cursor/active-pane state and the exact separator identity on redo.
+Add separator and New folder inside select the inserted node there. Undo/redo
+restores the supported previous selection/cursor/active-pane state and the
+exact inserted identity on redo. Duplicate default folder titles are preserved
+verbatim, empty folders omit `children` on save, and later inspector/F2
+renaming is a separate undoable edit.
 
 Firefox is auto-detected per OS. `FIREFOX_BIN` can override discovery with an
 exact executable path or a bare name resolved on `PATH`; invalid overrides show
@@ -165,9 +182,10 @@ launcher checks remain manual release tasks.
 | Resize the inspector sidebar            | Drag its left handle, or focus it and use `←`/`→` (16 px, `Shift` = 32 px); `Home` or double-click resets 300 px |
 
 Built-in folder roots (Bookmarks Menu, Bookmarks Toolbar, Other Bookmarks,
-Mobile Bookmarks) are locked: they cannot be moved, copied, reordered or deleted,
-and a move/cut/delete that would empty one is rejected. Their contents can be
-edited, moved, copied or deleted subject to that guard.
+Mobile Bookmarks) are locked as root-level nodes: they cannot be moved, copied,
+reordered or deleted, and a move/cut/delete that would empty one is rejected.
+Their contents can be edited, moved, copied, deleted, or receive newly created
+separators/folders subject to that guard.
 
 ### Editing and the tag editor
 
@@ -259,7 +277,9 @@ Real-WebView and per-OS signing/packaging checks remain manual; see
 - [Preferences design notes](docs/preferences-plan.md) — preferences model,
   persistence, dialog, font scaling and save-format specification.
 - [Context-menu feature plan and verification](docs/context-menu-feature-plan.md) —
-  Open/Add semantics, review resolutions, Firefox spike evidence, and milestone results.
+  Milestone 12 Open/Add semantics, review resolutions, Firefox spike evidence,
+  and verification; the later **New folder inside** scope is recorded in
+  [milestones](docs/milestones.md) and the implementation plan (§7.3).
 - [AGENTS.md](AGENTS.md) — project rules for AI agents and contributors.
 
 ## License
